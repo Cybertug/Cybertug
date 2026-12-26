@@ -19,7 +19,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Archive full-screen ZonePilot GPS
+      - name: Archive ZonePilot GPS with Google Sign-In
         run: |
           set -euo pipefail
           latest=$(ls -d /Applications/Xcode_26*.app | grep -v -i beta | sort -V | tail -1)
@@ -31,6 +31,9 @@ jobs:
           xcodebuild -quiet -project ZoneGPS.xcodeproj -scheme ZoneGPS -configuration Release -destination 'generic/platform=iOS' -archivePath "$RUNNER_TEMP/GPS.xcarchive" archive TARGETED_DEVICE_FAMILY=1 DEVELOPMENT_TEAM=SYVX25W6LQ CURRENT_PROJECT_VERSION="$GITHUB_RUN_NUMBER" CODE_SIGNING_ALLOWED=NO
           app="$RUNNER_TEMP/GPS.xcarchive/Products/Applications/ZoneGPS.app"
           test "$(plutil -extract CFBundleIdentifier raw "$app/Info.plist")" = com.cybertug.schoolzonegps
+          for field in GIDClientID CFBundleURLTypes.0.CFBundleURLSchemes.0; do
+            test "$(plutil -extract "$field" raw "$app/Info.plist")" = "$(plutil -extract "$field" raw GoogleInfo.plist)"
+          done
           plutil -insert ITSAppUsesNonExemptEncryption -bool NO "$app/Info.plist"
       - name: Sign and upload ZonePilot GPS to Apple
         env:

@@ -1,5 +1,17 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
-<dict/>
+<dict>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>com.googleusercontent.apps.523558335131-b150ed9sijh5c8torkrf227ckmtsp366</string>
+			</array>
+		</dict>
+	</array>
+	<key>GIDClientID</key>
+	<string>523558335131-b150ed9sijh5c8torkrf227ckmtsp366.apps.googleusercontent.com</string>
+</dict>
 </plist>
