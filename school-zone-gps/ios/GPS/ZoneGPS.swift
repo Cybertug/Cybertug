@@ -11,11 +11,10 @@ struct ZoneGPSApp: App {
 struct Dashboard: View {
     @StateObject private var model = Navigator()
     @Environment(\.scenePhase) private var phase
-    @State private var info = false
     var body: some View {
         VStack(spacing: 0) {
             ZStack {
-                WebMap(model: model)
+                WebMap(model: model).ignoresSafeArea(.container, edges: .vertical)
                 if model.loading {
                     ProgressView("Opening map…")
                         .padding().background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
@@ -28,19 +27,9 @@ struct Dashboard: View {
                     }.padding().frame(maxWidth: .infinity, maxHeight: .infinity).background(Color.white)
                 }
             }
-            Divider()
-            HStack {
-                Button { info = true } label: { Label("About", systemImage: "info.circle") }
-                Spacer()
-                Button { model.locate() } label: { Label("My location", systemImage: "location.fill") }
-                    .disabled(model.loading || model.problem != nil || model.following)
-                Spacer()
-                Button { model.open() } label: { Label("Reload", systemImage: "arrow.clockwise") }
-                    .disabled(model.following)
-            }.font(.subheadline).padding(.horizontal, 18).frame(height: 48)
         }.preferredColorScheme(.light)
         .onChange(of: phase) { model.setActive($0 == .active) }
-        .sheet(isPresented: $info) {
+        .sheet(isPresented: $model.info) {
             NavigationStack {
                 List {
                     Section("Florida coverage") {
@@ -54,7 +43,7 @@ struct Dashboard: View {
                         }
                     }
                 }.navigationTitle("ZonePilot GPS")
-                .toolbar { Button("Done") { info = false } }
+                .toolbar { Button("Done") { model.info = false } }
             }
         }
     }
@@ -69,6 +58,7 @@ struct WebMap: UIViewRepresentable {
 @MainActor
 final class Navigator: NSObject, ObservableObject, WKNavigationDelegate, WKUIDelegate, @preconcurrency CLLocationManagerDelegate {
     static let home = URL(string: "https://school-zone-gps.luciano-barrios.workers.dev/")!
+    @Published var info = false
     @Published var loading = true
     @Published var problem: String?
     @Published var following = false
@@ -98,9 +88,15 @@ final class Navigator: NSObject, ObservableObject, WKNavigationDelegate, WKUIDel
         web.scrollView.bounces = false
         web.scrollView.contentInsetAdjustmentBehavior = .never
         config.userContentController.add(WeakHandler(self), name: "follow")
+        config.userContentController.add(WeakHandler(self), name: "mapMenu")
         open()
     }
 
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        let insets = webView.window?.safeAreaInsets ?? webView.safeAreaInsets
+        let script = "document.documentElement.style.setProperty('--top','\(Int(insets.top))px');document.documentElement.style.setProperty('--bottom','\(Int(insets.bottom))px')"
+        webView.evaluateJavaScript(script, completionHandler: nil)
+    }
     func open() {
         attempt += 1
         let ticket = attempt
@@ -184,8 +180,17 @@ final class WeakHandler: NSObject, WKScriptMessageHandler {
     weak var model: Navigator?
     init(_ model: Navigator) { self.model = model }
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
-        guard message.frameInfo.isMainFrame, message.frameInfo.securityOrigin.host == Navigator.home.host,
-              let value = message.body as? Bool else { return }
+        guard message.frameInfo.isMainFrame, message.frameInfo.securityOrigin.host == Navigator.home.host else { return }
+        if message.name == "mapMenu" {
+            switch message.body as? String {
+            case "about": model?.info = true
+            case "reload": model?.open()
+            case "location": model?.locate()
+            default: break
+            }
+            return
+        }
+        guard let value = message.body as? Bool else { return }
         model?.setFollowing(value)
     }
 }
