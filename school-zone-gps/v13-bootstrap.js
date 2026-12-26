@@ -53,12 +53,15 @@
         'https://unpkg.com/@turf/turf@6/turf.min.js',
         'https://cdn.jsdelivr.net/npm/@turf/turf@6/turf.min.js'
       ],'turf');
-      await local('v10-core.js');
+      await local('v13-core.js');
       await local('v11_4-search.js');
       await local('v11_5-search-patch.js');
       await local('v13-settings.js');
       await local('v12-routing.js');
       await local('v13-routing-patch.js');
+      drawSchools=drawFloridaSchools;
+      // Every alternative and detour already shares the full statewide dataset.
+      mergeSchoolsForRoute=async()=>{schools=await loadSchools()};
       await local('v12-app.js');
 
       const keys=getRoutingApiKeys();
