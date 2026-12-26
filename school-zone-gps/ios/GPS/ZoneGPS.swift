@@ -53,7 +53,7 @@ struct Dashboard: View {
                             if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
                         }
                     }
-                }.navigationTitle("School Zone GPS")
+                }.navigationTitle("ZonePilot GPS")
                 .toolbar { Button("Done") { info = false } }
             }
         }

@@ -19,7 +19,7 @@ targets:
         CODE_SIGN_STYLE: Automatic
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         GENERATE_INFOPLIST_FILE: YES
-        INFOPLIST_KEY_CFBundleDisplayName: School Zone GPS
+        INFOPLIST_KEY_CFBundleDisplayName: ZonePilot GPS
         INFOPLIST_KEY_NSLocationWhenInUseUsageDescription: Your location and heading are used to calculate and follow a route while this app is open.
         INFOPLIST_KEY_NSMotionUsageDescription: Your compass direction rotates the navigation map.
         INFOPLIST_KEY_UILaunchScreen_Generation: YES
