@@ -1,0 +1,32 @@
+name: School Zone GPS iPhone
+on:
+  push:
+    paths:
+      - 'school-zone-gps/ios/**'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  simulator:
+    runs-on: macos-15
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: school-zone-gps/ios
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: brew install xcodegen
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: '1'
+      - run: xcodegen generate
+      - run: |
+          set -o pipefail
+          xcodebuild -project ZoneGPS.xcodeproj -scheme ZoneGPS -configuration Debug -destination 'generic/platform=iOS Simulator' -derivedDataPath build CODE_SIGNING_ALLOWED=NO build | tee build.log
+          ditto -c -k --keepParent build/Build/Products/Debug-iphonesimulator/ZoneGPS.app ZoneGPS-simulator.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: School-Zone-GPS-simulator
+          path: school-zone-gps/ios/ZoneGPS-simulator.zip
+          retention-days: 7
