@@ -13,8 +13,11 @@ extension Navigator {
     private func reportAccount(_ user: GIDGoogleUser?, error: String = "") {
         guard web.url?.host == Self.home.host, web.url?.scheme == "https" else { return }
         // Keep Google tokens in the SDK. Only the local profile selector is needed by the web UI.
-        web.callAsyncJavaScript("window.zonePilotAccount?.(subject,email,message)",
-            arguments: ["subject": user?.userID ?? "", "email": user?.profile?.email ?? "Google account", "message": error],
+        let words = (user?.profile?.name ?? "").split(whereSeparator: { $0.isWhitespace })
+        var initials = words.first.map { String($0.prefix(1)) } ?? ""
+        if words.count > 1, let last = words.last { initials += String(last.prefix(1)) }
+        web.callAsyncJavaScript("window.zonePilotAccount?.(subject,email,message,initials)",
+            arguments: ["subject": user?.userID ?? "", "email": user?.profile?.email ?? "Google account", "message": error, "initials": initials],
             in: nil, in: .page, completionHandler: nil)
     }
 
