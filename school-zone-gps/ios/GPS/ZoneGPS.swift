@@ -1,4 +1,5 @@
 import SwiftUI
+import GoogleSignIn
 import WebKit
 import CoreLocation
 import SafariServices
@@ -28,6 +29,9 @@ struct Dashboard: View {
                 }
             }
         }.preferredColorScheme(.light)
+        .onOpenURL { url in
+            if Navigator.googleEnabled { _ = GIDSignIn.sharedInstance.handle(url) }
+        }
         .onChange(of: phase) { model.setActive($0 == .active) }
         .sheet(isPresented: $model.info) {
             NavigationStack {
@@ -38,6 +42,7 @@ struct Dashboard: View {
                     }
                     Section("Location and privacy") {
                         Text("This app requires internet access. Address searches and route coordinates are sent to online mapping and routing services, including Esri, OSRM and Valhalla. Navigation pauses when you leave the app.")
+                        Text("Mileage recording is optional. Trip summaries stay on this device, separately for guests and each Google profile. Signing out does not erase history.")
                         Button("Open iPhone settings") {
                             if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
                         }
@@ -64,6 +69,7 @@ final class Navigator: NSObject, ObservableObject, WKNavigationDelegate, WKUIDel
     @Published var following = false
     let web: WKWebView
     private let compass = CLLocationManager()
+    var authBusy = false
     private var active = true
     private var monitor: Timer?
     private var attempt = 0
@@ -72,6 +78,7 @@ final class Navigator: NSObject, ObservableObject, WKNavigationDelegate, WKUIDel
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .default()
         let bridge = """
+        window.zonePilotGoogle = \(Self.googleEnabled);
         window.addEventListener('load', () => {
           const update = () => window.webkit.messageHandlers.follow.postMessage(document.body.classList.contains('navMode'));
           new MutationObserver(update).observe(document.body, {attributes:true,attributeFilter:['class']});
@@ -183,6 +190,8 @@ final class WeakHandler: NSObject, WKScriptMessageHandler {
         guard message.frameInfo.isMainFrame, message.frameInfo.securityOrigin.host == Navigator.home.host else { return }
         if message.name == "mapMenu" {
             switch message.body as? String {
+            case "googleSignIn", "googleSignOut", "googleRestore":
+                if let command = message.body as? String { model?.accountAction(command) }
             case "about": model?.info = true
             case "reload": model?.open()
             case "location": model?.locate()
