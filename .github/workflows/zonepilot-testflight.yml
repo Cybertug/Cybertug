@@ -1,0 +1,56 @@
+name: ZonePilot GPS TestFlight
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/zonepilot-testflight.yml']
+permissions:
+  contents: read
+concurrency: zonepilot-beta
+jobs:
+  beta:
+    if: github.repository == 'Cybertug/Cybertug' && github.ref == 'refs/heads/main'
+    runs-on: macos-15
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: school-zone-gps/ios
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Archive iPhone release
+        run: |
+          set -euo pipefail
+          HOMEBREW_NO_AUTO_UPDATE=1 brew install xcodegen
+          xcodegen generate
+          xcodebuild -quiet -project ZoneGPS.xcodeproj -scheme ZoneGPS -configuration Release -destination 'generic/platform=iOS' -archivePath "$RUNNER_TEMP/GPS.xcarchive" archive DEVELOPMENT_TEAM=SYVX25W6LQ CURRENT_PROJECT_VERSION="$GITHUB_RUN_NUMBER" CODE_SIGNING_ALLOWED=NO
+          app="$RUNNER_TEMP/GPS.xcarchive/Products/Applications/ZoneGPS.app"
+          test "$(plutil -extract CFBundleIdentifier raw "$app/Info.plist")" = com.cybertug.schoolzonegps
+          plutil -insert ITSAppUsesNonExemptEncryption -bool NO "$app/Info.plist"
+      - name: Sign and upload ZonePilot GPS to Apple
+        env:
+          KEY_DATA: ${{ secrets.APPSTORE_API_PRIVATE_KEY }}
+          KEY_ID: ${{ vars.APPSTORE_API_KEY_ID }}
+          ISSUER: ${{ vars.APPSTORE_ISSUER_ID }}
+          TEAM: ${{ vars.APPSTORE_TEAM_ID }}
+        run: |
+          set -euo pipefail
+          umask 077
+          test "$TEAM" = SYVX25W6LQ && test -n "$ISSUER" && test -n "$KEY_ID" || exit 1
+          key="$RUNNER_TEMP/AuthKey_$KEY_ID.p8"
+          trap 'rm -f "$key"' EXIT
+          if [[ "$KEY_DATA" == *"BEGIN PRIVATE KEY"* ]]; then
+            printf '%b\n' "$KEY_DATA" > "$key"
+          else
+            printf '%s' "$KEY_DATA" | base64 -D > "$key"
+          fi
+          unset KEY_DATA
+          openssl pkey -in "$key" -noout
+          plutil -create xml1 export.plist
+          plutil -insert method -string app-store-connect export.plist
+          plutil -insert destination -string upload export.plist
+          plutil -insert teamID -string "$TEAM" export.plist
+          plutil -insert signingStyle -string automatic export.plist
+          plutil -insert manageAppVersionAndBuildNumber -bool NO export.plist
+          xcodebuild -exportArchive -archivePath "$RUNNER_TEMP/GPS.xcarchive" -exportOptionsPlist export.plist -exportPath "$RUNNER_TEMP/out" -allowProvisioningUpdates -authenticationKeyPath "$key" -authenticationKeyID "$KEY_ID" -authenticationKeyIssuerID "$ISSUER"
