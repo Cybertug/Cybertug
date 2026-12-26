@@ -230,7 +230,7 @@ async function orsRoute(a,b,blocked,key){
   const controller=new AbortController();
   const timer=setTimeout(()=>controller.abort(),18000);
   try{
-    const resp=await fetch('https://api.heigit.org/v2/directions/driving-car/geojson',{
+    const resp=await fetch('https://api.heigit.org/openrouteservice/v2/directions/driving-car/geojson',{
       method:'POST',
       headers:{
         'Content-Type':'application/json',
