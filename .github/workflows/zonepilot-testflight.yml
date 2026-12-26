@@ -19,7 +19,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Archive ZonePilot GPS for iPhone
+      - name: Archive ZonePilot GPS iPhone release
         run: |
           set -euo pipefail
           latest=$(ls -d /Applications/Xcode_26*.app | grep -v -i beta | sort -V | tail -1)
