@@ -1,0 +1,191 @@
+import SwiftUI
+import WebKit
+import CoreLocation
+import SafariServices
+
+@main
+struct ZoneGPSApp: App {
+    var body: some Scene { WindowGroup { Dashboard() } }
+}
+
+struct Dashboard: View {
+    @StateObject private var model = Navigator()
+    @Environment(\.scenePhase) private var phase
+    @State private var info = false
+    var body: some View {
+        VStack(spacing: 0) {
+            ZStack {
+                WebMap(model: model)
+                if model.loading {
+                    ProgressView("Opening map…")
+                        .padding().background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
+                }
+                if let problem = model.problem {
+                    VStack(spacing: 16) {
+                        Image(systemName: "map").font(.largeTitle)
+                        Text(problem).multilineTextAlignment(.center)
+                        Button("Retry") { model.open() }.buttonStyle(.borderedProminent)
+                    }.padding().frame(maxWidth: .infinity, maxHeight: .infinity).background(Color.white)
+                }
+            }
+            Divider()
+            HStack {
+                Button { info = true } label: { Label("About", systemImage: "info.circle") }
+                Spacer()
+                Button { model.locate() } label: { Label("My location", systemImage: "location.fill") }
+                    .disabled(model.loading || model.problem != nil || model.following)
+                Spacer()
+                Button { model.open() } label: { Label("Reload", systemImage: "arrow.clockwise") }
+                    .disabled(model.following)
+            }.font(.subheadline).padding(.horizontal, 18).frame(height: 48)
+        }.preferredColorScheme(.light)
+        .onChange(of: phase) { model.setActive($0 == .active) }
+        .sheet(isPresented: $info) {
+            NavigationStack {
+                List {
+                    Section("Florida coverage") {
+                        Text("The circles use school points, not property boundaries. Records may be incomplete. This app cannot establish legal clearance or safe parking.")
+                        Text("NCES school points • public 2025–26 and private 2023–24. Road data © OpenStreetMap contributors.")
+                    }
+                    Section("Location and privacy") {
+                        Text("This app requires internet access. Address searches and route coordinates are sent to online mapping and routing services, including Esri, OSRM and Valhalla. Navigation pauses when you leave the app.")
+                        Button("Open iPhone settings") {
+                            if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
+                        }
+                    }
+                }.navigationTitle("School Zone GPS")
+                .toolbar { Button("Done") { info = false } }
+            }
+        }
+    }
+}
+
+struct WebMap: UIViewRepresentable {
+    let model: Navigator
+    func makeUIView(context: Context) -> WKWebView { model.web }
+    func updateUIView(_ view: WKWebView, context: Context) {}
+}
+
+@MainActor
+final class Navigator: NSObject, ObservableObject, WKNavigationDelegate, WKUIDelegate, CLLocationManagerDelegate {
+    static let home = URL(string: "https://school-zone-gps.luciano-barrios.workers.dev/")!
+    @Published var loading = true
+    @Published var problem: String?
+    @Published var following = false
+    let web: WKWebView
+    private let compass = CLLocationManager()
+    private var active = true
+    private var monitor: Timer?
+    private var attempt = 0
+
+    override init() {
+        let config = WKWebViewConfiguration()
+        config.websiteDataStore = .default()
+        let bridge = """
+        window.addEventListener('load', () => {
+          const update = () => window.webkit.messageHandlers.follow.postMessage(document.body.classList.contains('navMode'));
+          new MutationObserver(update).observe(document.body, {attributes:true,attributeFilter:['class']});
+          update();
+        });
+        """
+        config.userContentController.addUserScript(WKUserScript(source: bridge, injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        web = WKWebView(frame: .zero, configuration: config)
+        super.init()
+        compass.delegate = self
+        compass.headingFilter = 3
+        web.navigationDelegate = self
+        web.uiDelegate = self
+        web.scrollView.bounces = false
+        web.scrollView.contentInsetAdjustmentBehavior = .never
+        config.userContentController.add(WeakHandler(self), name: "follow")
+        open()
+    }
+
+    func open() {
+        attempt += 1
+        let ticket = attempt
+        setFollowing(false)
+        problem = nil
+        loading = true
+        web.load(URLRequest(url: Self.home, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 35))
+        monitor?.invalidate()
+        monitor = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] timer in
+            guard let self else { timer.invalidate(); return }
+            Task { @MainActor in
+                guard ticket == self.attempt, self.loading else { timer.invalidate(); return }
+                if self.web.isLoading { return }
+                let ready = try? await self.web.evaluateJavaScript("document.body.classList.contains('appReady')")
+                if ticket == self.attempt && (ready as? Bool == true) {
+                    self.loading = false
+                    timer.invalidate()
+                }
+            }
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 45) { [weak self] in
+            if let self, ticket == self.attempt && self.loading { self.fail() }
+        }
+    }
+
+    func locate() {
+        if compass.authorizationStatus == .notDetermined { compass.requestWhenInUseAuthorization() }
+        else if compass.authorizationStatus == .denied || compass.authorizationStatus == .restricted {
+            if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
+        } else { web.evaluateJavaScript("document.getElementById('loc')?.click()", completionHandler: nil) }
+    }
+    func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
+        if manager.authorizationStatus == .authorizedWhenInUse && !loading && !following { locate() }
+    }
+    func setActive(_ value: Bool) {
+        active = value
+        if !value && following {
+            web.evaluateJavaScript("document.getElementById('exit')?.click()", completionHandler: nil)
+            setFollowing(false)
+        }
+    }
+    func setFollowing(_ value: Bool) {
+        following = active && value
+        UIApplication.shared.isIdleTimerDisabled = following
+        if following && CLLocationManager.headingAvailable() { compass.startUpdatingHeading() }
+        else { compass.stopUpdatingHeading() }
+    }
+    func locationManager(_ manager: CLLocationManager, didUpdateHeading heading: CLHeading) {
+        guard following, heading.headingAccuracy >= 0 else { return }
+        let angle = heading.trueHeading >= 0 ? heading.trueHeading : heading.magneticHeading
+        guard angle.isFinite else { return }
+        web.evaluateJavaScript("if(window.__lastNavPos && window.__navFollowing){const p=window.__lastNavPos;window.__updateNavCamera(p.lat,p.lon,\(angle),p.speed,true)}", completionHandler: nil)
+    }
+    func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+        guard let url = action.request.url else { decisionHandler(.cancel); return }
+        if url.scheme == "https", url.host == Self.home.host, url.port == nil, action.targetFrame?.isMainFrame == true {
+            decisionHandler(.allow)
+        } else {
+            decisionHandler(.cancel)
+            if action.navigationType == .linkActivated && url.scheme == "https" && url.host == "www.openstreetmap.org" {
+                UIApplication.shared.open(url)
+            }
+        }
+    }
+    private func fail() {
+        setFollowing(false)
+        loading = false
+        problem = "Map unavailable. Check your connection and retry."
+    }
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        if (error as NSError).code != NSURLErrorCancelled { fail() }
+    }
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+        if (error as NSError).code != NSURLErrorCancelled { fail() }
+    }
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) { fail() }
+}
+
+@MainActor
+final class WeakHandler: NSObject, WKScriptMessageHandler {
+    weak var model: Navigator?
+    init(_ model: Navigator) { self.model = model }
+    func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
+        guard message.frameInfo.isMainFrame, message.frameInfo.securityOrigin.host == Navigator.home.host,
+              let value = message.body as? Bool else { return }
+        model?.setFollowing(value)
+    }
+}
