@@ -67,7 +67,7 @@ struct WebMap: UIViewRepresentable {
 }
 
 @MainActor
-final class Navigator: NSObject, ObservableObject, WKNavigationDelegate, WKUIDelegate, CLLocationManagerDelegate {
+final class Navigator: NSObject, ObservableObject, WKNavigationDelegate, WKUIDelegate, @preconcurrency CLLocationManagerDelegate {
     static let home = URL(string: "https://school-zone-gps.luciano-barrios.workers.dev/")!
     @Published var loading = true
     @Published var problem: String?

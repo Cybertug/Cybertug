@@ -1,4 +1,4 @@
-name: School Zone GPS iPhone
+name: ZonePilot GPS iPhone
 on:
   push:
     paths:
@@ -27,6 +27,6 @@ jobs:
           ditto -c -k --keepParent build/Build/Products/Debug-iphonesimulator/ZoneGPS.app ZoneGPS-simulator.zip
       - uses: actions/upload-artifact@v4
         with:
-          name: School-Zone-GPS-simulator
+          name: ZonePilot-GPS-simulator
           path: school-zone-gps/ios/ZoneGPS-simulator.zip
           retention-days: 7
