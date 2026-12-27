@@ -19,6 +19,18 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - name: Verify published agreement matches the iPhone release
+        run: |
+          set -euo pipefail
+          sed '/^struct AgreementGate/,$d' GPS/Agreement.swift > "$RUNNER_TEMP/legal.swift"
+          cat >> "$RUNNER_TEMP/legal.swift" <<'SWIFT'
+          try GPSDocuments.copy.write(to: URL(fileURLWithPath: "release-terms.txt"), atomically: true, encoding: .utf8)
+          SWIFT
+          swift "$RUNNER_TEMP/legal.swift"
+          for page in terms privacy; do
+            curl -fsS --retry 3 --max-time 20 "https://zonepilot-agreements.luciano-barrios.workers.dev/$page" >> "$RUNNER_TEMP/published.txt"
+          done
+          cmp release-terms.txt "$RUNNER_TEMP/published.txt"
       - name: Archive ZonePilot GPS with system appearance and resumable navigation
         run: |
           set -euo pipefail
