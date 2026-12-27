@@ -40,24 +40,25 @@ struct Dashboard: View {
             NavigationStack {
                 List {
                     Section("Trip maps") {
-                        Text("In My mileage, tap a trip to explore the recorded GPS track. Older trips may show only saved stops.")
+                        Text("In My mileage, tap Start recording before leaving and Stop & save when you return. The GPS stays active even with the screen locked. Tap a trip to explore the recorded GPS track. Older trips may show only saved stops.")
                         LabeledContent("iPhone build", value: Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "—")
                         Button {
                             confirmReload = true
                         } label: {
                             Label("Reload map", systemImage: "arrow.clockwise")
                         }
-                        .disabled(model.following || model.loading)
+                        .disabled(model.following || model.recording || model.loading)
                         .alert("Reload the map?", isPresented: $confirmReload) {
                             Button("Cancel", role: .cancel) {}
                             Button("Reload") {
-                                guard !model.following, !model.loading else { return }
+                                guard !model.following, !model.recording, !model.loading else { return }
                                 model.info = false
                                 model.open()
                             }
                         } message: {
                             Text("This clears the current search and route preview. Saved trips stay on this device.")
                         }
+                        if model.recording { Button("Stop & save trip") { model.recorder.stop() } }
                         if model.following { Text("Exit navigation to reload the map.").font(.footnote) }
                     }
                     ReceiptControls(receipt: receipt, reset: resetAgreement, model: model)
@@ -92,6 +93,8 @@ final class Navigator: NSObject, ObservableObject, WKNavigationDelegate, WKUIDel
     @Published var loading = true
     @Published var problem: String?
     @Published var following = false
+    @Published var recording = false
+    let recorder = TripRecorder()
     let web: WKWebView
     private let compass = CLLocationManager()
     private var live: AnyObject?
@@ -120,6 +123,8 @@ final class Navigator: NSObject, ObservableObject, WKNavigationDelegate, WKUIDel
         config.userContentController.addUserScript(WKUserScript(source: bridge, injectionTime: .atDocumentStart, forMainFrameOnly: true))
         web = WKWebView(frame: .zero, configuration: config)
         super.init()
+        recorder.owner = self
+        config.userContentController.add(WeakHandler(self), name: "tripGPS")
         compass.delegate = self
         web.navigationDelegate = self
         web.uiDelegate = self
@@ -138,6 +143,7 @@ final class Navigator: NSObject, ObservableObject, WKNavigationDelegate, WKUIDel
         webView.evaluateJavaScript(script, completionHandler: nil)
     }
     func open() {
+        guard !recording else { return }
         attempt += 1
         let ticket = attempt
         setFollowing(false)
@@ -173,6 +179,7 @@ final class Navigator: NSObject, ObservableObject, WKNavigationDelegate, WKUIDel
     }
     func setActive(_ value: Bool) {
         active = value
+        recorder.active(value)
         UIApplication.shared.isIdleTimerDisabled = active && following
         if value && following {
             web.evaluateJavaScript("window.zonePilotResume?.()", completionHandler: nil)
@@ -198,6 +205,7 @@ final class Navigator: NSObject, ObservableObject, WKNavigationDelegate, WKUIDel
         }
     }
     private func fail() {
+        recorder.stop()
         setFollowing(false)
         loading = false
         problem = "Map unavailable. Check your connection and retry."
@@ -217,6 +225,10 @@ final class WeakHandler: NSObject, WKScriptMessageHandler {
     init(_ model: Navigator) { self.model = model }
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
         guard message.frameInfo.isMainFrame, message.frameInfo.securityOrigin.host == Navigator.home.host else { return }
+        if message.name == "tripGPS" {
+            if let msg = message.body as? [String:String] { model?.recorder.command(msg) }
+            return
+        }
         if message.name == "voiceNav" {
             if let msg = message.body as? [String: Any] { TurnSpeaker.shared.receive(msg) }
             return
