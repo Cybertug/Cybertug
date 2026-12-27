@@ -41,7 +41,7 @@ struct Dashboard: View {
                         Text("NCES school points • public 2025–26 and private 2023–24. Road data © OpenStreetMap contributors.")
                     }
                     Section("Location and privacy") {
-                        Text("This app requires internet access. Address searches and route coordinates are sent to online mapping and routing services, including Esri, OSRM and Valhalla. Navigation pauses when you leave the app.")
+                        Text("This app requires internet access. Address searches and route coordinates are sent to online mapping and routing services, including Esri, OSRM and Valhalla. During navigation, Live Activities use location in the background for turns and ETA. Open ZonePilot for route changes and school alerts. Tap Exit to stop.")
                         Text("Mileage recording is optional. Trip summaries stay on this device, separately for guests and each Google profile. Signing out does not erase history.")
                         Button("Open iPhone settings") {
                             if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
@@ -69,6 +69,13 @@ final class Navigator: NSObject, ObservableObject, WKNavigationDelegate, WKUIDel
     @Published var following = false
     let web: WKWebView
     private let compass = CLLocationManager()
+    private var live: AnyObject?
+    func receiveGuide(_ value: String) {
+        if #available(iOS 16.2, *) {
+            if live == nil { live = RouteSession() }
+            (live as? RouteSession)?.begin(value)
+        }
+    }
     var authBusy = false
     private var active = true
     private var monitor: Timer?
@@ -95,6 +102,7 @@ final class Navigator: NSObject, ObservableObject, WKNavigationDelegate, WKUIDel
         web.scrollView.contentInsetAdjustmentBehavior = .never
         config.userContentController.add(WeakHandler(self), name: "follow")
         config.userContentController.add(WeakHandler(self), name: "mapMenu")
+        config.userContentController.add(WeakHandler(self), name: "routeLive")
         open()
     }
 
@@ -145,6 +153,9 @@ final class Navigator: NSObject, ObservableObject, WKNavigationDelegate, WKUIDel
         }
     }
     func setFollowing(_ value: Bool) {
+        if !value {
+            if #available(iOS 16.2, *) { (live as? RouteSession)?.stop() }
+        }
         following = value
         UIApplication.shared.isIdleTimerDisabled = active && following
     }
@@ -179,6 +190,10 @@ final class WeakHandler: NSObject, WKScriptMessageHandler {
     init(_ model: Navigator) { self.model = model }
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
         guard message.frameInfo.isMainFrame, message.frameInfo.securityOrigin.host == Navigator.home.host else { return }
+        if message.name == "routeLive" {
+            if let raw = message.body as? String { model?.receiveGuide(raw) }
+            return
+        }
         if message.name == "mapMenu" {
             switch message.body as? String {
             case "googleSignIn", "googleSignOut", "googleRestore":

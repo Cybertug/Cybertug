@@ -16,9 +16,11 @@ targets:
   ZoneGPS:
     type: application
     platform: iOS
-    sources: [GPS]
+    sources: [GPS, Shared]
     dependencies:
       - package: GoogleSignIn
+      - target: RouteBanner
+        embed: true
     settings:
       base:
         TARGETED_DEVICE_FAMILY: "1"
@@ -28,12 +30,31 @@ targets:
         GENERATE_INFOPLIST_FILE: YES
         INFOPLIST_FILE: GoogleInfo.plist
         INFOPLIST_KEY_CFBundleDisplayName: ZonePilot GPS
-        INFOPLIST_KEY_NSLocationWhenInUseUsageDescription: Your location and heading are used to calculate and follow a route while this app is open.
+        INFOPLIST_KEY_NSLocationWhenInUseUsageDescription: Your location guides the route and updates turns and ETA on the Lock Screen during active navigation.
         INFOPLIST_KEY_NSMotionUsageDescription: Your compass direction rotates the navigation map.
         INFOPLIST_KEY_UILaunchScreen_Generation: YES
         INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
         INFOPLIST_KEY_UISupportedInterfaceOrientations: UIInterfaceOrientationPortrait
         INFOPLIST_KEY_UIUserInterfaceStyle: Light
+  RouteBanner:
+    type: app-extension
+    platform: iOS
+    deploymentTarget: "16.2"
+    sources: [RouteBanner, Shared]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.cybertug.schoolzonegps.RouteBanner
+        CODE_SIGN_STYLE: Automatic
+        APPLICATION_EXTENSION_API_ONLY: YES
+        SKIP_INSTALL: YES
+    info:
+      path: RouteBannerInfo.plist
+      properties:
+        CFBundleDisplayName: ZonePilot Navigation
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
 schemes:
   ZoneGPS:
     build:
