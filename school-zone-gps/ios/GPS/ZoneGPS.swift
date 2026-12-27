@@ -20,7 +20,7 @@ struct PilotSplash: View {
     var body: some View {
         GeometryReader { frame in
             let side = min(frame.size.width, frame.size.height)
-            let size = min(148, max(68, side * 0.255))
+            let size = min(124, side * 0.4)
             let compact = frame.size.height < 460
             ZStack {
                 Color("LaunchNavy")
@@ -36,9 +36,10 @@ struct PilotSplash: View {
                     }
                 }.accessibilityHidden(true)
                 VStack(spacing: compact ? 12 : 23) {
-                    Image("PilotMark").resizable().scaledToFit()
+                    Image("ZonePilotLogo", bundle: .main)
+                        .renderingMode(.original)
+                        .resizable().scaledToFit()
                         .frame(width: size, height: size)
-                        .clipShape(RoundedRectangle(cornerRadius: size * 0.225, style: .continuous))
                         .shadow(color: .black.opacity(0.24), radius: 16, y: 8)
                         .accessibilityHidden(true)
                     VStack(spacing: 4) {
@@ -54,10 +55,12 @@ struct PilotSplash: View {
                     .frame(width: size * 1.22, height: 3)
                     .accessibilityHidden(true)
                 }
-                .offset(y: compact ? -8 : -22)
+                .offset(y: compact ? -10 : -22)
                 VStack {
                     Spacer()
-                    if slow && openingMap {
+                    if compact && frame.size.height < 380 {
+                        EmptyView()
+                    } else if slow && openingMap {
                         HStack(spacing: 9) {
                             ProgressView().tint(.white)
                             Text("Opening map…")
