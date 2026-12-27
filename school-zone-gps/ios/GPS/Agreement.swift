@@ -2,9 +2,9 @@ import SwiftUI
 import Foundation
 
 enum GPSDocuments {
-    static let version = "1.0"
+    static let version = "1.1"
     static let provider = "Tallor Technologies"
-    static let contact = "[Privacy contact pending confirmation]"
+    static let contact = "admin@tallortech.com"
     static var ready: Bool { !provider.hasPrefix("[") && !contact.hasPrefix("[") }
     static let terms = """
     ZonePilot GPS • Terms of Use • v\(version)
@@ -33,7 +33,7 @@ enum GPSDocuments {
     \(provider) • \(contact)
 
     Before you continue
-    The app stores your typed name, timestamp, app build, confirmations and document text locally to remember your acceptance on this installation. This receipt is shared across profiles on the device. Anyone with access to the app may view it. We do not upload it. If you export a copy, you choose its destination.
+    The app stores your typed name, timestamp, app build, confirmations and document text locally to remember your acceptance on this installation. This receipt is shared across profiles on the device. Anyone with access to the app may view it. When you sign, Tallor Technologies also stores your typed name, a random receipt ID, server time, app build, document version, content and confirmations in a Cloudflare database for a period pending confirmation to document your agreement. The receipt does not include routes, GPS coordinates or Google account details. Cloudflare processes network information such as IP addresses to deliver the service and limit abuse. If you export a copy, you choose its destination.
 
     Maps and search
     Opening the map connects to our Cloudflare service and external map or resource providers including Google Maps, OpenStreetMap, OpenFreeMap, jsDelivr and unpkg. They may receive your IP address, technical request information and the map area you view. Address and business searches may send text and nearby coordinates to Cloudflare, Esri and OpenStreetMap services as you type. Looking up trip addresses can send endpoint coordinates to Esri.
@@ -45,7 +45,7 @@ enum GPSDocuments {
     Guest mode is available. Optional Google Sign-In uses Google's SDK and gives the app a profile identifier, email and name for profile selection and display. Credentials are managed by the SDK. Settings and optional trip records, including times, distances and endpoints, stay in app storage separated by profile for mileage. Signing out does not delete trips. Turn off mileage recording to stop new records and use Delete in My mileage to remove a trip.
 
     Retention and choices
-    We use these requests to deliver the features described above. Providers may log requests and retain data under their own policies. Removing local records does not erase provider logs or backups. Local data remains until deleted, replaced or cleared. To remove the current receipt, use the agreement controls in the app. To clear app storage, delete the app instead of offloading it. Manage Google access separately in your Google Account. For access, correction, deletion or privacy questions, contact \(contact).
+    We use these requests to deliver the features described above. Providers may log requests and retain data under their own policies. Removing local records does not erase provider logs or backups. Local data remains until deleted, replaced or cleared. Use the agreement controls to delete the local copy and stop using the app. To request removal of a server copy, email us with your receipt ID if available. Server records expire in the daily cleanup following the retention period. Backup copies may persist for a limited recovery period. To clear app storage, delete the app instead of offloading it. Manage Google access separately in your Google Account. For access, correction, deletion or privacy questions, contact \(contact).
     """
     static let agreement = "I agree to the Terms of Use and to sign electronically."
     static let notice = "I have read the Privacy Policy and understand how map and route requests use my data."
@@ -58,6 +58,40 @@ struct GPSReceipt: Codable {
     let build: String
     let documents: String
     let confirmations: String
+    var reference: UUID? = nil
+
+    struct Submission: Encodable {
+        let id: UUID
+        let name: String
+        let build: String
+        let revision = GPSDocuments.version
+        let documents = GPSDocuments.copy
+        let confirmations = GPSReceipt.statements
+        let terms = true
+        let privacy = true
+    }
+    struct Confirmation: Decodable {
+        let id: UUID
+        let received: String
+    }
+    static func submit(name: String, id: UUID) async throws -> Self {
+        var request = URLRequest(url: URL(string: "https://zonepilot-agreements.luciano-barrios.workers.dev/receipts")!)
+        request.httpMethod = "POST"
+        request.timeoutInterval = 18
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "0"
+        request.httpBody = try JSONEncoder().encode(Submission(id: id, name: name, build: build))
+        let session = URLSession(configuration: .ephemeral)
+        defer { session.finishTasksAndInvalidate() }
+        let (data, response) = try await session.data(for: request)
+        guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.badServerResponse) }
+        let result = try JSONDecoder().decode(Confirmation.self, from: data)
+        guard result.id == id, let date = ISO8601DateFormatter().date(from: result.received) else {
+            throw URLError(.cannotParseResponse)
+        }
+        return Self(name: name, signedAt: date, build: build, documents: GPSDocuments.copy, confirmations: statements, reference: id)
+    }
+
     static var statements: String { GPSDocuments.agreement + "\n" + GPSDocuments.notice }
     var current: Bool {
         GPSDocuments.ready && documents == GPSDocuments.copy && confirmations == Self.statements && Self.valid(name)
@@ -66,7 +100,7 @@ struct GPSReceipt: Codable {
         name.count <= 120 && name.contains(where: { $0.isLetter }) && !name.contains(where: { $0.isNewline || ($0.asciiValue ?? 32) < 32 })
     }
     var copy: String {
-        documents + "\n\n" + confirmations + "\nSigned electronically by \(name)\n\(signedAt.ISO8601Format()) • Build \(build)"
+        documents + "\n\n" + confirmations + "\nSigned electronically by \(name)\n\(signedAt.ISO8601Format()) • Build \(build)\nReceipt ID • \(reference?.uuidString ?? "Local copy")"
     }
     static func file() throws -> URL {
         let root = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
@@ -99,9 +133,12 @@ struct AgreementForm: View {
     @State private var acknowledged = false
     @State private var declined = false
     @State private var failed = false
+    @State private var pendingID = UUID()
+    @State private var pendingName = ""
+    @State private var submitting = false
     private var signature: String { name.trimmingCharacters(in: .whitespacesAndNewlines) }
     private var canSign: Bool {
-        GPSDocuments.ready && agreed && acknowledged && GPSReceipt.valid(signature)
+        false && GPSDocuments.ready && agreed && acknowledged && GPSReceipt.valid(signature)
     }
     var body: some View {
         NavigationStack {
@@ -117,7 +154,7 @@ struct AgreementForm: View {
                     Section {
                         Label("Before your first drive", systemImage: "location.north.circle.fill").font(.headline)
                         Text("Review these documents while parked. Online maps and routing providers receive search and route information. School alerts can miss locations.").font(.subheadline)
-                        if !GPSDocuments.ready { Text("Draft for review • Signing unavailable").foregroundStyle(.orange) }
+                        if true { Text("Draft for review • Signing unavailable").foregroundStyle(.orange) }
                     }
                     Section("Documents • v\(GPSDocuments.version)") {
                         NavigationLink("Terms of Use") { DocumentReader(title: "Terms of Use", text: GPSDocuments.terms) }
@@ -132,8 +169,8 @@ struct AgreementForm: View {
                         Toggle(GPSDocuments.notice, isOn: $acknowledged)
                         TextField("Type your full name", text: $name)
                             .textContentType(.name).textInputAutocapitalization(.words).autocorrectionDisabled()
-                        Text("Your name signs both confirmations. This copy stays on this device and is visible to all profiles. Signing again replaces the prior copy. Location permission is separate.").font(.footnote).foregroundStyle(.secondary)
-                        Button(action: sign) { Text("Sign & Continue").frame(maxWidth: .infinity) }
+                        Text("Your typed name signs both confirmations. Tallor Technologies keeps the signed record for a period pending confirmation. All profiles on this device can see the local copy. Location permission is separate.").font(.footnote).foregroundStyle(.secondary)
+                        Button(action: sign) { Text(submitting ? "Saving…" : "Sign & Continue").frame(maxWidth: .infinity) }
                             .buttonStyle(.borderedProminent).disabled(!canSign)
                         Button("Decline") {
                             name = ""
@@ -142,18 +179,25 @@ struct AgreementForm: View {
                             declined = true
                         }
                     }
-                }.navigationTitle("ZonePilot GPS").scrollDismissesKeyboard(.interactively)
+                }.disabled(submitting).navigationTitle("ZonePilot GPS").scrollDismissesKeyboard(.interactively)
                 .alert("Couldn’t save your signature", isPresented: $failed) { Button("OK") {} }
-                message: { Text("Check device storage and try again.") }
+                message: { Text("The server may have received your signature. Check your connection and storage, then retry with the same name.") }
             }
         }.tint(.teal)
     }
     private func sign() {
         guard canSign else { return }
-        let record = GPSReceipt(name: signature, signedAt: Date(),
-            build: Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "unknown",
-            documents: GPSDocuments.copy, confirmations: GPSReceipt.statements)
-        do { try record.save(); accept(record) } catch { failed = true }
+        let signer = signature
+        if pendingName != signer { pendingID = UUID(); pendingName = signer }
+        submitting = true
+        Task { @MainActor in
+            defer { submitting = false }
+            do {
+                let record = try await GPSReceipt.submit(name: signer, id: pendingID)
+                try record.save()
+                accept(record)
+            } catch { failed = true }
+        }
     }
 }
 
@@ -179,10 +223,10 @@ struct ReceiptControls: View {
             NavigationLink("Terms of Use") { DocumentReader(title: "Terms of Use", text: GPSDocuments.terms) }
             NavigationLink("Privacy Policy") { DocumentReader(title: "Privacy Policy", text: GPSDocuments.privacy) }
             NavigationLink("Signed copy") { DocumentReader(title: "Signed copy", text: receipt.copy) }
-            Button("Delete receipt & stop using app", role: .destructive) { confirm = true }
+            Button("Delete local copy & stop using app", role: .destructive) { confirm = true }
                 .disabled(model.following)
-                .confirmationDialog("Delete the signed copy? Save it first if needed. Trips and iPhone permissions will stay unchanged.", isPresented: $confirm, titleVisibility: .visible) {
-                    Button("Delete receipt", role: .destructive) {
+                .confirmationDialog("Delete the local copy? The server copy, trips and iPhone permissions will stay unchanged. Contact admin@tallortech.com to request server deletion.", isPresented: $confirm, titleVisibility: .visible) {
+                    Button("Delete local copy", role: .destructive) {
                         guard !model.following else { return }
                         do {
                             try FileManager.default.removeItem(at: GPSReceipt.file())
