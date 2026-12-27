@@ -1,5 +1,6 @@
 name: ZoneGPS
 options:
+  preGenCommand: swift PrepareLaunchLogo.swift
   deploymentTarget:
     iOS: "16.0"
 settings:
@@ -17,14 +18,6 @@ targets:
     type: application
     platform: iOS
     sources: [GPS, Shared]
-    preBuildScripts:
-      - name: Bundle ZonePilot launch mark
-        inputFiles: ["$(SRCROOT)/GPS/Assets.xcassets/AppIcon.appiconset/AppIcon.png"]
-        outputFiles: ["$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/PilotMark.png"]
-        script: |
-          set -eu
-          mkdir -p "$(dirname "$SCRIPT_OUTPUT_FILE_0")"
-          cp "$SCRIPT_INPUT_FILE_0" "$SCRIPT_OUTPUT_FILE_0"
     dependencies:
       - package: GoogleSignIn
       - target: RouteBanner
