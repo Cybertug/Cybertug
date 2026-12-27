@@ -40,6 +40,14 @@ jobs:
                   Dashboard(receipt: GPSReceipt(name: "Simulator Fixture", signedAt: Date(), build: "15", documents: GPSDocuments.copy, confirmations: GPSReceipt.statements), resetAgreement: {})
               } else { AgreementGate() }
           }''')
+          # Feed public Tampa fixtures only to the simulator build. Never change the release target.
+          s=s.replace('let bridge = """','''let bridge = """
+                  (() => {
+                    const position = () => ({coords:{latitude:27.9471,longitude:-82.4585,accuracy:7,heading:null,speed:0,altitude:null,altitudeAccuracy:null},timestamp:Date.now()});
+                    const mock = { getCurrentPosition: cb=>setTimeout(()=>cb(position()),250),watchPosition: cb=>setTimeout(()=>cb(position()),350),clearWatch: id=>clearTimeout(id) };
+                    Object.defineProperty(navigator,'geolocation',{value:mock});
+                  })();
+          ''')
           p.write_text(s)
           PY
           xcodebuild -quiet -project ZoneGPS.xcodeproj -scheme ZoneGPS -destination "platform=iOS Simulator,id=$DEVICE" -derivedDataPath "$RUNNER_TEMP/Z" -configuration Release build
