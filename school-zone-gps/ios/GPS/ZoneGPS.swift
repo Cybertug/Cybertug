@@ -9,7 +9,82 @@ struct ZoneGPSApp: App {
     var body: some Scene { WindowGroup { AgreementGate() } }
 }
 
+
+struct PilotSplash: View {
+    let openingMap: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var drawn = false
+    @State private var slow = false
+    private let gold = Color(red: 1, green: 0.83, blue: 0.23)
+
+    var body: some View {
+        GeometryReader { frame in
+            let side = min(frame.size.width, frame.size.height)
+            let size = min(148, max(68, side * 0.255))
+            let compact = frame.size.height < 460
+            ZStack {
+                Color("LaunchNavy")
+                RadialGradient(colors: [Color(red: 0.10, green: 0.27, blue: 0.35), .clear],
+                               center: UnitPoint(x: 0.5, y: 0.38), startRadius: 0, endRadius: side * 0.84)
+                Canvas { context, bounds in
+                    let center = CGPoint(x: bounds.width * 0.5, y: bounds.height * 0.38)
+                    for i in 1...8 {
+                        let radius = side * (0.23 + CGFloat(i) * 0.105)
+                        let rect = CGRect(x: center.x - radius, y: center.y - radius,
+                                          width: radius * 2, height: radius * 2)
+                        context.stroke(Path(ellipseIn: rect), with: .color(.white.opacity(0.055)), lineWidth: 0.8)
+                    }
+                }.accessibilityHidden(true)
+                VStack(spacing: compact ? 12 : 23) {
+                    Image("PilotMark").resizable().scaledToFit()
+                        .frame(width: size, height: size)
+                        .clipShape(RoundedRectangle(cornerRadius: size * 0.225, style: .continuous))
+                        .shadow(color: .black.opacity(0.24), radius: 16, y: 8)
+                        .accessibilityHidden(true)
+                    VStack(spacing: 4) {
+                        Text("ZonePilot").font(.system(size: size * 0.41, weight: .bold, design: .rounded))
+                            .tracking(-1).foregroundStyle(.white)
+                        Text("GPS").font(.system(size: size * 0.16, weight: .bold)).tracking(5)
+                            .padding(.leading, 5).foregroundStyle(gold)
+                    }
+                    ZStack(alignment: .leading) {
+                        Capsule().fill(.white.opacity(0.16))
+                        Capsule().fill(gold).scaleEffect(x: drawn || reduceMotion ? 1 : 0, y: 1, anchor: .leading)
+                    }
+                    .frame(width: size * 1.22, height: 3)
+                    .accessibilityHidden(true)
+                }
+                .offset(y: compact ? -8 : -22)
+                VStack {
+                    Spacer()
+                    if slow && openingMap {
+                        HStack(spacing: 9) {
+                            ProgressView().tint(.white)
+                            Text("Opening map…")
+                        }
+                    } else {
+                        Text("Tallor Technologies").tracking(0.7)
+                    }
+                }
+                .font(.footnote.weight(.medium)).foregroundStyle(.white.opacity(0.76))
+                .padding(.bottom, max(22, frame.safeAreaInsets.bottom + 12))
+            }
+            .accessibilityElement(children: .combine)
+        }
+        .ignoresSafeArea()
+        .onAppear {
+            if !reduceMotion { withAnimation(.easeOut(duration: 0.72)) { drawn = true } }
+        }
+        .task {
+            guard openingMap else { return }
+            try? await Task.sleep(nanoseconds: 2_000_000_000)
+            if !Task.isCancelled { slow = true }
+        }
+    }
+}
+
 struct Dashboard: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let receipt: GPSReceipt
     let resetAgreement: () -> Void
     @StateObject private var model = Navigator()
@@ -20,8 +95,8 @@ struct Dashboard: View {
             ZStack {
                 WebMap(model: model).ignoresSafeArea(.container, edges: .vertical)
                 if model.loading {
-                    ProgressView("Opening map…")
-                        .padding().background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
+                    PilotSplash(openingMap: true).zIndex(1)
+                        .transition(.opacity)
                 }
                 if let problem = model.problem {
                     VStack(spacing: 16) {
@@ -32,6 +107,7 @@ struct Dashboard: View {
                 }
             }
         }
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.24), value: model.loading)
         .onOpenURL { url in
             if Navigator.googleEnabled { _ = GIDSignIn.sharedInstance.handle(url) }
         }
