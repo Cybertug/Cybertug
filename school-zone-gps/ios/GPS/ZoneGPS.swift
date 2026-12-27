@@ -25,10 +25,10 @@ struct Dashboard: View {
                         Image(systemName: "map").font(.largeTitle)
                         Text(problem).multilineTextAlignment(.center)
                         Button("Retry") { model.open() }.buttonStyle(.borderedProminent)
-                    }.padding().frame(maxWidth: .infinity, maxHeight: .infinity).background(Color.white)
+                    }.padding().frame(maxWidth: .infinity, maxHeight: .infinity).background(Color(uiColor: .systemBackground))
                 }
             }
-        }.preferredColorScheme(.light)
+        }
         .onOpenURL { url in
             if Navigator.googleEnabled { _ = GIDSignIn.sharedInstance.handle(url) }
         }
@@ -89,7 +89,6 @@ final class Navigator: NSObject, ObservableObject, WKNavigationDelegate, WKUIDel
         web = WKWebView(frame: .zero, configuration: config)
         super.init()
         compass.delegate = self
-        compass.headingFilter = 3
         web.navigationDelegate = self
         web.uiDelegate = self
         web.scrollView.bounces = false
@@ -140,22 +139,14 @@ final class Navigator: NSObject, ObservableObject, WKNavigationDelegate, WKUIDel
     }
     func setActive(_ value: Bool) {
         active = value
-        if !value && following {
-            web.evaluateJavaScript("document.getElementById('exit')?.click()", completionHandler: nil)
-            setFollowing(false)
+        UIApplication.shared.isIdleTimerDisabled = active && following
+        if value && following {
+            web.evaluateJavaScript("window.zonePilotResume?.()", completionHandler: nil)
         }
     }
     func setFollowing(_ value: Bool) {
-        following = active && value
-        UIApplication.shared.isIdleTimerDisabled = following
-        if following && CLLocationManager.headingAvailable() { compass.startUpdatingHeading() }
-        else { compass.stopUpdatingHeading() }
-    }
-    func locationManager(_ manager: CLLocationManager, didUpdateHeading heading: CLHeading) {
-        guard following, heading.headingAccuracy >= 0 else { return }
-        let angle = heading.trueHeading >= 0 ? heading.trueHeading : heading.magneticHeading
-        guard angle.isFinite else { return }
-        web.evaluateJavaScript("if(window.__lastNavPos && window.__navFollowing){const p=window.__lastNavPos;window.__updateNavCamera(p.lat,p.lon,\(angle),p.speed,true)}", completionHandler: nil)
+        following = value
+        UIApplication.shared.isIdleTimerDisabled = active && following
     }
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
         guard let url = action.request.url else { decisionHandler(.cancel); return }
