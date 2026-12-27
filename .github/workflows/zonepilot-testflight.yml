@@ -19,7 +19,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Verify published agreement and provider notices match the iPhone release
+      - name: Verify published agreement and provider notices match the universal release
         run: |
           set -euo pipefail
           sed '/^struct AgreementGate/,$d' GPS/Agreement.swift > "$RUNNER_TEMP/legal.swift"
@@ -71,7 +71,40 @@ jobs:
           print("Round trip meters",total)
           SWIFT
           swift "$RUNNER_TEMP/test.swift"
-      - name: Archive ZonePilot GPS with native trip recording
+      - name: Check tablet layout in portrait, landscape and narrow windows
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import os, pathlib, subprocess, re, tempfile
+          root=pathlib.Path(os.environ['RUNNER_TEMP'])
+          src=pathlib.Path('GPS/ZoneGPS.swift').read_text()
+          tablet=src.split('tabletStyle.textContent = `')[1].split('`;')[0]
+          live=(root/'zonepilot.html').read_text().split('<script>')[0]
+          styles='\n'.join(re.findall(r'<style[^>]*>(.*?)</style>',live,re.S))
+          assert '#tripViewer' in styles
+          base='<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src \'unsafe-inline\'; script-src \'unsafe-inline\'"><style>'+styles+'\n'+tablet+'</style>'
+          layout="""<body class="appReady"><dialog id="journal" open><h2 id="mileageTitle">My mileage</h2>
+          <div id="ledger"><div id="dayNav">Today</div><section id="totalCard">Day total</section>
+          <section id="timeline">Trip 1</section><section class="record">Record trips</section></div></dialog>
+          <dialog id="tripViewer" open><header>Trip 1</header><div id="tripCanvas"></div><div class="trackSummary">Trip details</div></dialog>
+          <script>
+          const rect=s=>document.querySelector(s).getBoundingClientRect();
+          const map=rect('#tripCanvas'),info=rect('.trackSummary'),trips=rect('#timeline'),day=rect('#totalCard');
+          const wide=innerWidth>=840;
+          const ok=map.width>250&&map.height>130&&info.width>240&&trips.width>230&&day.width>230&&
+              (wide?(map.right<=info.left+1&&day.right<=trips.left+1):(map.bottom<=info.top+1&&day.bottom<=trips.top+1));
+          document.body.textContent=(ok?'PASS':'FAIL')+JSON.stringify([innerWidth,innerHeight,map,info,trips,day]);
+          </script>"""
+          page=root/'tablet-test.html'
+          page.write_text(base+layout)
+          for w,h in [(768,1024),(1024,768),(1366,1024),(500,740)]:
+              with tempfile.TemporaryDirectory() as profile:
+                  dom=subprocess.check_output(['/Applications/Google Chrome.app/Contents/MacOS/Google Chrome','--headless','--disable-gpu','--no-first-run','--user-data-dir='+profile,'--window-size=%d,%d'%(w,h),'--dump-dom',page.as_uri()],timeout=35,text=True)
+                  result=dom.split('<body')[-1].split('</body>')[0]
+                  print(w,h,result[:680])
+                  assert '>PASS[' in result
+          PY
+      - name: Archive universal ZonePilot GPS for iPhone and iPad
         run: |
           set -euo pipefail
           latest=$(ls -d /Applications/Xcode_26*.app | grep -v -i beta | sort -V | tail -1)
@@ -80,9 +113,18 @@ jobs:
           xcrun --sdk iphoneos --show-sdk-version
           HOMEBREW_NO_AUTO_UPDATE=1 brew install xcodegen
           xcodegen generate
-          xcodebuild -quiet -project ZoneGPS.xcodeproj -scheme ZoneGPS -configuration Release -destination 'generic/platform=iOS' -archivePath "$RUNNER_TEMP/GPS.xcarchive" archive TARGETED_DEVICE_FAMILY=1 DEVELOPMENT_TEAM=SYVX25W6LQ CURRENT_PROJECT_VERSION="$GITHUB_RUN_NUMBER" CODE_SIGNING_ALLOWED=NO
+          xcodebuild -quiet -project ZoneGPS.xcodeproj -scheme ZoneGPS -configuration Release -destination 'generic/platform=iOS' -archivePath "$RUNNER_TEMP/GPS.xcarchive" archive DEVELOPMENT_TEAM=SYVX25W6LQ CURRENT_PROJECT_VERSION="$GITHUB_RUN_NUMBER" CODE_SIGNING_ALLOWED=NO
           app="$RUNNER_TEMP/GPS.xcarchive/Products/Applications/ZoneGPS.app"
           test "$(plutil -extract CFBundleIdentifier raw "$app/Info.plist")" = com.cybertug.schoolzonegps
+          python3 - "$app/Info.plist" <<'PY'
+          import plistlib,sys
+          with open(sys.argv[1],'rb') as f: info=plistlib.load(f)
+          print("Supported devices:",info.get('UIDeviceFamily'),"Tablet orientations:",info.get('UISupportedInterfaceOrientations~ipad'))
+          assert set(info['UIDeviceFamily']) == {1,2}
+          assert set(info['UISupportedInterfaceOrientations~ipad']) == {'UIInterfaceOrientation'+x for x in ('Portrait','PortraitUpsideDown','LandscapeLeft','LandscapeRight')}
+          assert 'UIInterfaceOrientationPortrait' in info['UISupportedInterfaceOrientations']
+          assert 'location' in info['UIBackgroundModes']
+          PY
           for field in GIDClientID CFBundleURLTypes.0.CFBundleURLSchemes.0; do
             test "$(plutil -extract "$field" raw "$app/Info.plist")" = "$(plutil -extract "$field" raw GoogleInfo.plist)"
           done
