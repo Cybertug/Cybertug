@@ -4,6 +4,10 @@
 <dict>
     <key>UILaunchScreen</key>
     <dict>
+        <key>UIImageName</key>
+        <string>ZonePilotLogo</string>
+        <key>UIImageRespectsSafeAreaInsets</key>
+        <false/>
         <key>UIColorName</key>
         <string>LaunchNavy</string>
     </dict>
