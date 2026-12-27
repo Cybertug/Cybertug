@@ -41,7 +41,7 @@ struct Dashboard: View {
                 List {
                     Section("Trip maps") {
                         Text("In My mileage, turn on Record trips to start. GPS stays active when locked and resumes when you reopen the app. Turn it off to save. Tap a trip to explore the recorded GPS track. Older trips may show only saved stops.")
-                        LabeledContent("iPhone build", value: Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "—")
+                        LabeledContent("App build", value: Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "—")
                         Button {
                             confirmReload = true
                         } label: {
@@ -69,7 +69,7 @@ struct Dashboard: View {
                     Section("Location and privacy") {
                         Text("This app requires internet access. Address searches and route coordinates are sent to online mapping and routing services, including Esri, OSRM and Valhalla. During navigation, Live Activities use location in the background for turns and ETA. Open ZonePilot for route changes and school alerts. Tap Exit to stop.")
                         Text("Mileage recording is optional. Recorded GPS tracks and trip summaries stay on this device, separately for guests and each Google profile. Online map providers receive the area you view. Signing out does not erase history.")
-                        Button("Open iPhone settings") {
+                        Button("Open Settings") {
                             if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
                         }
                     }
@@ -121,6 +121,59 @@ final class Navigator: NSObject, ObservableObject, WKNavigationDelegate, WKUIDel
         });
         """
         config.userContentController.addUserScript(WKUserScript(source: bridge, injectionTime: .atDocumentStart, forMainFrameOnly: true))
+        if UIDevice.current.userInterfaceIdiom == .pad {
+            let tablet = """
+            const tabletStyle = document.createElement('style');
+            tabletStyle.textContent = `
+            #journal.iosProfile { --profileFloor: 24px }
+            #tripViewer.ios { --safe: max(var(--top,0px),env(safe-area-inset-top,0px)) }
+            @media(min-width:700px) {
+              body .top { height:60px; padding-inline:16px; gap:12px }
+              body .top .round, body .fab .round { min-width:44px; min-height:44px }
+              body .fab, body #zpLayers, body.navMode #zpSpeak { right:24px }
+              body.navMode #turnCard, body.navMode #nav, body.navMode #schoolAlert { max-width:min(660px,calc(100vw - 170px)) }
+              body.navMode #turnCard #navText { font-size:22px!important }
+              body.navMode #turnCard #navTitle { font-size:15px!important }
+              #journal:not(.loginOpen) { max-width:1024px; width:calc(100% - 32px); height:calc(100% - 72px); border-radius:24px; --profileTop:8px }
+              #journal:not(.loginOpen) #doneTrips { top:14px }
+              #journal #ledger { padding:0 22px 24px }
+              #journal #tripList .tlHead { font-size:16px }
+              #journal #tripList .tlHead button { min-height:44px }
+              #journal #ledger .record small { font-size:14px }
+              #tripViewer { width:100%; max-width:none }
+              #tripViewer .trackSummary { padding-inline:max(24px, calc((100% - 680px)/2)) }
+              #tripViewer .trackStop { grid-template-columns:28px 82px 1fr }
+            }
+            @media(min-width:840px) {
+              #journal #ledger:not([hidden]) { display:grid; grid-template-columns:minmax(342px, 40%) minmax(0,1fr); column-gap:20px; align-content:start; align-items:start }
+              #ledger > * { grid-column:1; min-width:0 }
+              #journal #ledger #timeline { grid-column:2; grid-row:1 / 8; margin:0; padding:4px 18px; max-height:calc(100dvh - 184px); overflow:auto; overscroll-behavior:contain }
+              #journal #ledger #totalCard { padding-inline:12px }
+              #journal #ledger #totalCard #miles { font-size:22px }
+              #journal #ledger #identity { flex-wrap:wrap }
+              #tripViewer[open] { display:grid; grid-template-columns:minmax(0,1fr) clamp(320px,34vw,420px); grid-template-rows:auto minmax(0,1fr) }
+              #tripViewer header { grid-column:1/-1 }
+              #tripCanvas { grid-column:1; grid-row:2; min-width:0; min-height:0; margin-bottom:var(--bottom,0px) }
+              #tripViewer .trackSummary { grid-column:2; grid-row:2; max-height:none; padding:24px 20px; border-left:1px solid var(--edge); border-top:0; min-width:0 }
+              #tripViewer .trackStats { flex-wrap:wrap; margin-bottom:22px }
+              #tripViewer .trackStats strong { flex-basis:100%; font-size:30px; margin-top:6px }
+              #tripViewer .trackStop { grid-template-columns:26px 1fr; margin:12px 0; row-gap:2px }
+              #tripViewer .trackStop span { grid-column:2 }
+            }
+            `;
+            document.head.appendChild(tabletStyle);
+            let resizeFrame;
+            window.addEventListener('resize', () => {
+              cancelAnimationFrame(resizeFrame);
+              resizeFrame=requestAnimationFrame(()=>{
+                window.__szMap?.resize?.();
+                const fit=document.querySelector('#tripViewer[open] header button:last-child');
+                if(fit && !fit.disabled)fit.click();
+              });
+            });
+            """
+            config.userContentController.addUserScript(WKUserScript(source: tablet, injectionTime: .atDocumentEnd, forMainFrameOnly: true))
+        }
         web = WKWebView(frame: .zero, configuration: config)
         super.init()
         recorder.owner = self
