@@ -3,7 +3,7 @@ import Foundation
 
 enum GPSDocuments {
     static let version = "1.0"
-    static let provider = "[Operator pending confirmation]"
+    static let provider = "Tallor Technologies"
     static let contact = "[Privacy contact pending confirmation]"
     static var ready: Bool { !provider.hasPrefix("[") && !contact.hasPrefix("[") }
     static let terms = """
