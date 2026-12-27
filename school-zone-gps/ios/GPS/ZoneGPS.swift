@@ -103,6 +103,7 @@ final class Navigator: NSObject, ObservableObject, WKNavigationDelegate, WKUIDel
         config.userContentController.add(WeakHandler(self), name: "follow")
         config.userContentController.add(WeakHandler(self), name: "mapMenu")
         config.userContentController.add(WeakHandler(self), name: "routeLive")
+        config.userContentController.add(WeakHandler(self), name: "voiceNav")
         open()
     }
 
@@ -154,6 +155,7 @@ final class Navigator: NSObject, ObservableObject, WKNavigationDelegate, WKUIDel
     }
     func setFollowing(_ value: Bool) {
         if !value {
+            TurnSpeaker.shared.configure(false)
             if #available(iOS 16.2, *) { (live as? RouteSession)?.stop() }
         }
         following = value
@@ -190,6 +192,10 @@ final class WeakHandler: NSObject, WKScriptMessageHandler {
     init(_ model: Navigator) { self.model = model }
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
         guard message.frameInfo.isMainFrame, message.frameInfo.securityOrigin.host == Navigator.home.host else { return }
+        if message.name == "voiceNav" {
+            if let msg = message.body as? [String: Any] { TurnSpeaker.shared.receive(msg) }
+            return
+        }
         if message.name == "routeLive" {
             if let raw = message.body as? String { model?.receiveGuide(raw) }
             return

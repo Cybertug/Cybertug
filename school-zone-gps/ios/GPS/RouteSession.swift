@@ -50,6 +50,7 @@ final class RouteSession: NSObject, @preconcurrency CLLocationManagerDelegate {
               ActivityAuthorizationInfo().areActivitiesEnabled,
               [.authorizedWhenInUse, .authorizedAlways].contains(location.authorizationStatus)
         else { stop(); return }
+        TurnSpeaker.shared.reset()
         guide = decoded
         index = 0
         lastSent = .distantPast
@@ -80,6 +81,7 @@ final class RouteSession: NSObject, @preconcurrency CLLocationManagerDelegate {
     }
 
     func stop() {
+        TurnSpeaker.shared.silence()
         monitor?.cancel()
         monitor = nil
         location.stopUpdatingLocation()
@@ -124,6 +126,9 @@ final class RouteSession: NSObject, @preconcurrency CLLocationManagerDelegate {
             let remain = max(0, g.meters-at)
             let seconds = max(0, g.seconds-p[6]-fraction*(p[7]-p[6]))
             let feet = max(0, cmd.end-at)*3.28084
+            if UIApplication.shared.applicationState != .active && best <= 30 && fix.horizontalAccuracy <= 40 {
+                TurnSpeaker.shared.announce(Int(p[8]), cmd.action, feet, max(0, fix.speed))
+            }
             let arrow: String
             if cmd.turn.contains("left") { arrow = "arrow.turn.up.left" }
             else if cmd.turn.contains("right") { arrow = "arrow.turn.up.right" }
@@ -137,6 +142,7 @@ final class RouteSession: NSObject, @preconcurrency CLLocationManagerDelegate {
                 eta: Date().addingTimeInterval(seconds),
                 remaining: String(format: "%.0f min · %.1f mi", ceil(seconds/60), remain/1609.344))
         }
+        if best > 55 { TurnSpeaker.shared.silence() }
         guard lastAction != state.instruction || Date().timeIntervalSince(lastSent) >= 5 else { return }
         lastAction = state.instruction
         lastSent = Date()

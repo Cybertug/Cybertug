@@ -5,7 +5,7 @@
     <key>NSSupportsLiveActivities</key>
     <true/>
     <key>UIBackgroundModes</key>
-    <array><string>location</string></array>
+    <array><string>location</string><string>audio</string></array>
 	<key>CFBundleURLTypes</key>
 	<array>
 		<dict>
