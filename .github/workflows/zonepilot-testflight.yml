@@ -44,6 +44,7 @@ jobs:
           set -euo pipefail
           echo 'import CoreLocation' > "$RUNNER_TEMP/test.swift"
           sed -n '/^struct TrackFilter {/,/^}/p' GPS/TripRecorder.swift >> "$RUNNER_TEMP/test.swift"
+          sed -n '/^struct TripStore {/,/^}/p' GPS/TripRecorder.swift >> "$RUNNER_TEMP/test.swift"
           cat >> "$RUNNER_TEMP/test.swift" <<'SWIFT'
           var f = TrackFilter()
           var samples = [[Double]]()
@@ -69,6 +70,42 @@ jobs:
           precondition(sample(1307, 310, -1, 0) == 0 && samples.count == 1207)
           print("Recorded points", samples.count)
           print("Round trip meters",total)
+          let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory:true)
+          defer { try? FileManager.default.removeItem(at:folder) }
+          var queue = TripStore(folder:folder)
+          try queue.start(profile:"test")
+          let token = queue.active!
+          let path = folder.appendingPathComponent(token)
+          let listed = try FileManager.default.contentsOfDirectory(at:folder, includingPropertiesForKeys:nil)[0]
+          print("Original URL comparison equal:", listed == path)
+          let initial = try queue.ready()
+          precondition(initial.isEmpty && !queue.canImport(listed.lastPathComponent))
+          for (index,sample) in samples.enumerated() {
+              var row = try JSONEncoder().encode(sample)
+              row.append(10)
+              try queue.append(row)
+              if index % 10 == 0 {
+                  let candidates = try queue.ready()
+                  precondition(candidates.isEmpty)
+              }
+          }
+          try queue.finish()
+          var recovered = TripStore(folder:folder)
+          let files = try recovered.ready()
+          precondition(files.count == 1 && files[0].lastPathComponent == token)
+          let lines = try String(contentsOf:path,encoding:.utf8).split(separator:"\n")
+          let restored = try lines.dropFirst().map { try JSONDecoder().decode([Double].self,from:Data($0.utf8)) }
+          precondition(restored == samples)
+          recovered.pending.insert(token)
+          try recovered.complete(token, saved:false)
+          precondition(FileManager.default.fileExists(atPath:path.path))
+          try recovered.start(profile:"next")
+          let next = folder.appendingPathComponent(recovered.active!)
+          recovered.pending.insert(token)
+          try recovered.complete(token, saved:true)
+          precondition(!FileManager.default.fileExists(atPath:path.path) && FileManager.default.fileExists(atPath:next.path))
+          try recovered.finish()
+          print("Storage round trip passed:",restored.count)
           SWIFT
           swift "$RUNNER_TEMP/test.swift"
       - name: Check tablet layout in portrait, landscape and narrow windows
