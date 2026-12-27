@@ -1,0 +1,65 @@
+name: ZonePilot simulator captures
+on:
+  push:
+    branches: [zonepilot/store-captures-14]
+    paths: ['.github/workflows/zonepilot-captures.yml']
+permissions:
+  contents: read
+jobs:
+  captures:
+    runs-on: macos-15
+    timeout-minutes: 14
+    defaults:
+      run:
+        working-directory: school-zone-gps/ios
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Prepare iPhone simulator
+        run: |
+          set -euo pipefail
+          latest=$(ls -d /Applications/Xcode_26*.app | grep -v -i beta | sort -V | tail -1)
+          sudo xcode-select -s "$latest/Contents/Developer"
+          xcrun simctl list devices available | head -50
+          device=$(xcrun simctl list devices available -j | python3 -c "import sys,json; ds=[d for k,v in json.load(sys.stdin)['devices'].items() if 'iOS' in k for d in v]; print(next(d['udid'] for n in ['iPhone 16','iPhone 17','iPhone 16 Pro','iPhone 15 Pro'] for d in ds if d['name']==n))")
+          echo "DEVICE=$device" >> "$GITHUB_ENV"
+          xcrun simctl boot "$device"
+          HOMEBREW_NO_AUTO_UPDATE=1 brew install xcodegen
+          xcodegen generate
+      - name: Capture onboarding and guest map with simulator-only fixture
+        run: |
+          set -euo pipefail
+          mkdir -p captures
+          # Simulator-only entry to exercise the ordinary Dashboard without creating a real signature.
+          python3 - <<'PY'
+          from pathlib import Path
+          p=Path('GPS/ZoneGPS.swift')
+          s=p.read_text().replace('WindowGroup { AgreementGate() }','''WindowGroup {
+              if ProcessInfo.processInfo.arguments.contains("-captureDashboard") {
+                  Dashboard(receipt: GPSReceipt(name: "Simulator Fixture", signedAt: Date(), build: "14", documents: GPSDocuments.copy, confirmations: GPSReceipt.statements), resetAgreement: {})
+              } else { AgreementGate() }
+          }''')
+          p.write_text(s)
+          PY
+          xcodebuild -quiet -project ZoneGPS.xcodeproj -scheme ZoneGPS -destination "platform=iOS Simulator,id=$DEVICE" -derivedDataPath "$RUNNER_TEMP/Z" -configuration Debug build
+          app=com.cybertug.schoolzonegps
+          xcrun simctl install "$DEVICE" "$RUNNER_TEMP/Z/Build/Products/Debug-iphonesimulator/ZoneGPS.app"
+          xcrun simctl privacy "$DEVICE" grant location "$app"
+          xcrun simctl location "$DEVICE" set 27.9471,-82.4585
+          xcrun simctl status_bar "$DEVICE" override --time 9:41 --batteryState charged --batteryLevel 100
+          xcrun simctl launch "$DEVICE" "$app"
+          sleep 5
+          xcrun simctl io "$DEVICE" screenshot captures/review.png
+          xcrun simctl launch --terminate-running-process "$DEVICE" "$app" -captureDashboard
+          sleep 35
+          xcrun simctl io "$DEVICE" screenshot captures/map.png
+          xcrun simctl ui "$DEVICE" appearance dark
+          sleep 14
+          xcrun simctl io "$DEVICE" screenshot captures/map-dark.png
+          sips -g pixelWidth -g pixelHeight captures/*.png
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ZonePilot-iPhone
+          path: school-zone-gps/ios/captures/*.png
+          retention-days: 5
