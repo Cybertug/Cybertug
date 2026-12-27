@@ -13,6 +13,7 @@ struct Dashboard: View {
     let receipt: GPSReceipt
     let resetAgreement: () -> Void
     @StateObject private var model = Navigator()
+    @State private var confirmReload = false
     @Environment(\.scenePhase) private var phase
     var body: some View {
         VStack(spacing: 0) {
@@ -38,6 +39,27 @@ struct Dashboard: View {
         .sheet(isPresented: $model.info) {
             NavigationStack {
                 List {
+                    Section("Trip maps") {
+                        Text("In My mileage, tap a trip to explore the recorded GPS track. Older trips may show only saved stops.")
+                        LabeledContent("iPhone build", value: Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "—")
+                        Button {
+                            confirmReload = true
+                        } label: {
+                            Label("Reload map", systemImage: "arrow.clockwise")
+                        }
+                        .disabled(model.following || model.loading)
+                        .alert("Reload the map?", isPresented: $confirmReload) {
+                            Button("Cancel", role: .cancel) {}
+                            Button("Reload") {
+                                guard !model.following, !model.loading else { return }
+                                model.info = false
+                                model.open()
+                            }
+                        } message: {
+                            Text("This clears the current search and route preview. Saved trips stay on this device.")
+                        }
+                        if model.following { Text("Exit navigation to reload the map.").font(.footnote) }
+                    }
                     ReceiptControls(receipt: receipt, reset: resetAgreement, model: model)
                     Section("Florida coverage") {
                         Text("The circles use school points, not property boundaries. Records may be incomplete. This app cannot establish legal clearance or safe parking.")
@@ -45,7 +67,7 @@ struct Dashboard: View {
                     }
                     Section("Location and privacy") {
                         Text("This app requires internet access. Address searches and route coordinates are sent to online mapping and routing services, including Esri, OSRM and Valhalla. During navigation, Live Activities use location in the background for turns and ETA. Open ZonePilot for route changes and school alerts. Tap Exit to stop.")
-                        Text("Mileage recording is optional. Trip summaries stay on this device, separately for guests and each Google profile. Signing out does not erase history.")
+                        Text("Mileage recording is optional. Recorded GPS tracks and trip summaries stay on this device, separately for guests and each Google profile. Online map providers receive the area you view. Signing out does not erase history.")
                         Button("Open iPhone settings") {
                             if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
                         }
