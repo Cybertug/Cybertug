@@ -40,7 +40,7 @@ struct Dashboard: View {
             NavigationStack {
                 List {
                     Section("Trip maps") {
-                        Text("In My mileage, tap Start recording before leaving and Stop & save when you return. The GPS stays active even with the screen locked. Tap a trip to explore the recorded GPS track. Older trips may show only saved stops.")
+                        Text("In My mileage, turn on Record trips to start. GPS stays active when locked and resumes when you reopen the app. Turn it off to save. Tap a trip to explore the recorded GPS track. Older trips may show only saved stops.")
                         LabeledContent("iPhone build", value: Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "—")
                         Button {
                             confirmReload = true
@@ -58,7 +58,7 @@ struct Dashboard: View {
                         } message: {
                             Text("This clears the current search and route preview. Saved trips stay on this device.")
                         }
-                        if model.recording { Button("Stop & save trip") { model.recorder.stop() } }
+                        if model.recording { Text("Turn off Record trips in My mileage to save before reloading.").font(.footnote) }
                         if model.following { Text("Exit navigation to reload the map.").font(.footnote) }
                     }
                     ReceiptControls(receipt: receipt, reset: resetAgreement, model: model)
