@@ -49,4 +49,6 @@ jobs:
           config="$RUNNER_TEMP/key.json"
           trap 'rm -f "$key" "$config"' EXIT
           ruby -rjson -e 'File.write(ARGV[1], JSON.generate({key_id:ENV.fetch("KEY_ID"),issuer_id:ENV.fetch("ISSUER"),key:File.read(ARGV[0]),in_house:false}))' "$key" "$config"
+          mkdir -p fastlane
+          touch fastlane/Deliverfile
           fastlane deliver --api_key_path "$config" --app_identifier com.cybertug.schoolzonegps --app_version 1.0 --platform ios --screenshots_path "$PWD/screens" --skip_binary_upload --skip_metadata --skip_app_version_update --force --run_precheck_before_submit false --overwrite_screenshots false --submit_for_review false
