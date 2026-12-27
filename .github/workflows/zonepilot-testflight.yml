@@ -19,11 +19,12 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Verify published agreement matches the iPhone release
+      - name: Verify published agreement and provider notices match the iPhone release
         run: |
           set -euo pipefail
           sed '/^struct AgreementGate/,$d' GPS/Agreement.swift > "$RUNNER_TEMP/legal.swift"
           cat >> "$RUNNER_TEMP/legal.swift" <<'SWIFT'
+          precondition(GPSDocuments.copy.contains("https://policies.google.com/privacy"))
           try GPSDocuments.copy.write(to: URL(fileURLWithPath: "release-terms.txt"), atomically: true, encoding: .utf8)
           SWIFT
           swift "$RUNNER_TEMP/legal.swift"
