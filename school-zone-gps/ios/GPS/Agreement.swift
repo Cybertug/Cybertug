@@ -2,7 +2,7 @@ import SwiftUI
 import Foundation
 
 enum GPSDocuments {
-    static let version = "1.1"
+    static let version = "1.2"
     static let provider = "Tallor Technologies"
     static let contact = "admin@tallortech.com"
     static var ready: Bool { !provider.hasPrefix("[") && !contact.hasPrefix("[") }
@@ -25,7 +25,10 @@ enum GPSDocuments {
     5. Use and changes
     Use ZonePilot lawfully. Do not interfere with its operation or misuse third-party services. You can stop using it at any time. We will ask you to sign again when these documents change. These terms do not limit rights you have under applicable law.
 
-    6. Electronic records
+    6. Google Maps
+    When you use Google Maps features, the Google Terms of Service (https://policies.google.com/terms) and Google Maps/Google Earth Additional Terms of Service (https://maps.google.com/help/terms_maps/) apply and are incorporated into these terms for those features. Other providers calculate routes using OpenStreetMap road data. Review these conditions before signing.
+
+    7. Electronic records
     By selecting Sign & Continue you intend your typed name to serve as your electronic signature. Tallor Technologies keeps the server copy for 5 years from signing. You can save the documents before signing and your signed copy afterward. Contact \(contact) with questions.
     """
     static let privacy = """
@@ -38,8 +41,11 @@ enum GPSDocuments {
     Maps and search
     Opening the map connects to our Cloudflare service and external map or resource providers including Google Maps, OpenStreetMap, OpenFreeMap, jsDelivr and unpkg. They may receive your IP address, technical request information and the map area you view. Address and business searches may send text and nearby coordinates to Cloudflare, Esri and OpenStreetMap services as you type. Looking up trip addresses can send endpoint coordinates to Esri.
 
+    Google services
+    The Google Privacy Policy (https://policies.google.com/privacy) is incorporated here for Google services. Google may receive and retain IP addresses, map coordinates, queries and technical information to operate and improve its services. Optional Google Sign-In can record an account identifier and estimate approximate location from an IP address for fraud prevention. Your signature record is separate from map requests.
+
     Location and guidance
-    With permission, we use precise location for positioning, guidance, school alerts and optional mileage. Routing services including OSRM and Valhalla may receive start, destination and intermediate coordinates to calculate routes. During active navigation the iPhone can continue updating location in the background. Turn details and arrival estimates may appear on your Lock Screen or Dynamic Island. Optional voice guidance can be heard nearby. Tap Exit to stop guidance. Change location access in iPhone Settings at any time. Some features will then be unavailable.
+    With permission, we use precise location for positioning, guidance, school alerts and optional mileage. Routing services including OSRM and Valhalla may receive start, destination and intermediate coordinates to calculate routes. Route requests can be logged by those services. We combine your location with road and school data for guidance. During active navigation the iPhone can continue updating location in the background. Turn details and arrival estimates may appear on your Lock Screen or Dynamic Island. Optional voice guidance can be heard nearby. Tap Exit to stop guidance. Change location access in iPhone Settings at any time. Some features will then be unavailable.
 
     Profiles and trips
     Guest mode is available. Optional Google Sign-In uses Google's SDK and gives the app a profile identifier, email and name for profile selection and display. Credentials are managed by the SDK. Settings and optional trip records, including times, distances and endpoints, stay in app storage separated by profile for mileage. Signing out does not delete trips. Turn off mileage recording to stop new records and use Delete in My mileage to remove a trip.
