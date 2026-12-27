@@ -1,0 +1,40 @@
+name: ZonePilot agreement checks
+on:
+  push:
+    branches: [zonepilot/ios-agreement-review]
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: macos-15
+    timeout-minutes: 12
+    defaults:
+      run:
+        working-directory: school-zone-gps/ios
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check receipt and signature validation with synthetic data
+        run: |
+          set -euo pipefail
+          latest=$(ls -d /Applications/Xcode_26*.app | grep -v -i beta | sort -V | tail -1)
+          sudo xcode-select -s "$latest/Contents/Developer"
+          sed '/^struct AgreementGate/,$d' GPS/Agreement.swift | sed 's/\[Operator pending confirmation\]/Example/;s/\[Privacy contact pending confirmation\]/privacy@example.org/' > "$RUNNER_TEMP/check.swift"
+          cat >> "$RUNNER_TEMP/check.swift" <<'SWIFT'
+          precondition(!GPSReceipt.valid("  "))
+          precondition(!GPSReceipt.valid("123"))
+          precondition(!GPSReceipt.valid("Name\nName"))
+          precondition(GPSReceipt.valid("José García"))
+          let receipt = GPSReceipt(name: "Test Driver", signedAt: Date(), build: "test", documents: GPSDocuments.copy, confirmations: GPSReceipt.statements)
+          let decoded = try JSONDecoder().decode(GPSReceipt.self, from: JSONEncoder().encode(receipt))
+          precondition(decoded.current && decoded.copy == receipt.copy)
+          precondition(!GPSReceipt(name: "Test Driver", signedAt: Date(), build: "test", documents: "old", confirmations: GPSReceipt.statements).current)
+          SWIFT
+          swift "$RUNNER_TEMP/check.swift"
+      - name: Build without signing or uploading
+        run: |
+          set -eo pipefail
+          HOMEBREW_NO_AUTO_UPDATE=1 brew install xcodegen
+          xcodegen generate
+          xcodebuild -project ZoneGPS.xcodeproj -scheme ZoneGPS -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO build | tail -30

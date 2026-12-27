@@ -6,10 +6,12 @@ import SafariServices
 
 @main
 struct ZoneGPSApp: App {
-    var body: some Scene { WindowGroup { Dashboard() } }
+    var body: some Scene { WindowGroup { AgreementGate() } }
 }
 
 struct Dashboard: View {
+    let receipt: GPSReceipt
+    let resetAgreement: () -> Void
     @StateObject private var model = Navigator()
     @Environment(\.scenePhase) private var phase
     var body: some View {
@@ -36,6 +38,7 @@ struct Dashboard: View {
         .sheet(isPresented: $model.info) {
             NavigationStack {
                 List {
+                    ReceiptControls(receipt: receipt, reset: resetAgreement, model: model)
                     Section("Florida coverage") {
                         Text("The circles use school points, not property boundaries. Records may be incomplete. This app cannot establish legal clearance or safe parking.")
                         Text("NCES school points • public 2025–26 and private 2023–24. Road data © OpenStreetMap contributors.")
