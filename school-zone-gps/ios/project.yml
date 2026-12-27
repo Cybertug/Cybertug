@@ -30,7 +30,7 @@ targets:
         GENERATE_INFOPLIST_FILE: YES
         INFOPLIST_FILE: GoogleInfo.plist
         INFOPLIST_KEY_CFBundleDisplayName: ZonePilot GPS
-        INFOPLIST_KEY_NSLocationWhenInUseUsageDescription: Your location guides the route and updates turns and ETA on the Lock Screen during active navigation.
+        INFOPLIST_KEY_NSLocationWhenInUseUsageDescription: Your location guides turns and ETA and records optional GPS trips, including when locked during navigation or a recording you start.
         INFOPLIST_KEY_NSMotionUsageDescription: Your compass direction rotates the navigation map.
         INFOPLIST_KEY_UILaunchScreen_Generation: YES
         INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
