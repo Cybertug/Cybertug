@@ -1,0 +1,52 @@
+name: ZonePilot Apple screenshots
+on:
+  push:
+    branches: [zonepilot/apple-images-15]
+    paths: ['.github/workflows/zonepilot-images.yml']
+permissions:
+  actions: read
+  contents: read
+jobs:
+  images:
+    runs-on: macos-15
+    timeout-minutes: 10
+    steps:
+      - name: Verify simulator screenshots
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REPOSITORY" = "Cybertug/Cybertug"
+          gh api repos/Cybertug/Cybertug/actions/artifacts/17989540275/zip > images.zip
+          echo "fce5e44eb5a75de4e850fd3f187538d936439947136bf448d7aedd8d0c8be084  images.zip" | shasum -a 256 --check
+          mkdir -p screens/en-US
+          unzip -p images.zip map.png > screens/en-US/01-map.png
+          unzip -p images.zip review.png > screens/en-US/02-review.png
+          sips -g pixelWidth -g pixelHeight screens/en-US/*.png
+          fastlane --version
+      - name: Upload screenshots only to ZonePilot GPS iOS 1.0
+        env:
+          KEY_DATA: ${{ secrets.APPSTORE_API_PRIVATE_KEY }}
+          KEY_ID: ${{ vars.APPSTORE_API_KEY_ID }}
+          ISSUER: ${{ vars.APPSTORE_ISSUER_ID }}
+          TEAM: ${{ vars.APPSTORE_TEAM_ID }}
+        run: |
+          set -euo pipefail
+          umask 077
+          test "$TEAM" = SYVX25W6LQ && test -n "$ISSUER" && test -n "$KEY_ID" || exit 1
+          key="$RUNNER_TEMP/AuthKey_$KEY_ID.p8"
+          trap 'rm -f "$key"' EXIT
+          if [[ "$KEY_DATA" == *"BEGIN PRIVATE KEY"* ]]; then
+            printf '%b\n' "$KEY_DATA" > "$key"
+          else
+            printf '%s' "$KEY_DATA" | base64 -D > "$key"
+          fi
+          unset KEY_DATA
+          openssl pkey -in "$key" -noout
+          export FASTLANE_OPT_OUT_USAGE=1
+          export FASTLANE_SKIP_UPDATE_CHECK=1
+          umask 077
+          config="$RUNNER_TEMP/key.json"
+          trap 'rm -f "$key" "$config"' EXIT
+          ruby -rjson -e 'File.write(ARGV[1], JSON.generate({key_id:ENV.fetch("KEY_ID"),issuer_id:ENV.fetch("ISSUER"),key:File.read(ARGV[0]),in_house:false}))' "$key" "$config"
+          fastlane deliver --api_key_path "$config" --app_identifier com.cybertug.schoolzonegps --app_version 1.0 --platform ios --screenshots_path "$PWD/screens" --skip_binary_upload --skip_metadata --skip_app_version_update --force --run_precheck_before_submit false --overwrite_screenshots false --submit_for_review false
