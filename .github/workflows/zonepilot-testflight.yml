@@ -153,6 +153,11 @@ jobs:
           xcodebuild -quiet -project ZoneGPS.xcodeproj -scheme ZoneGPS -configuration Release -destination 'generic/platform=iOS' -archivePath "$RUNNER_TEMP/GPS.xcarchive" archive DEVELOPMENT_TEAM=SYVX25W6LQ CURRENT_PROJECT_VERSION="$GITHUB_RUN_NUMBER" CODE_SIGNING_ALLOWED=NO
           app="$RUNNER_TEMP/GPS.xcarchive/Products/Applications/ZoneGPS.app"
           test "$(plutil -extract CFBundleIdentifier raw "$app/Info.plist")" = com.cybertug.schoolzonegps
+          test -s "$app/PilotMark.png"
+          cmp GPS/Assets.xcassets/AppIcon.appiconset/AppIcon.png "$app/PilotMark.png"
+          test "$(plutil -extract UILaunchScreen.UIColorName raw "$app/Info.plist")" = LaunchNavy
+          xcrun assetutil --info "$app/Assets.car" > "$RUNNER_TEMP/assets.json"
+          grep -q 'LaunchNavy' "$RUNNER_TEMP/assets.json"
           python3 - "$app/Info.plist" <<'PY'
           import plistlib,sys
           with open(sys.argv[1],'rb') as f: info=plistlib.load(f)
