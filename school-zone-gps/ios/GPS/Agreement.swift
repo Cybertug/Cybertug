@@ -26,14 +26,14 @@ enum GPSDocuments {
     Use ZonePilot lawfully. Do not interfere with its operation or misuse third-party services. You can stop using it at any time. We will ask you to sign again when these documents change. These terms do not limit rights you have under applicable law.
 
     6. Electronic records
-    By selecting Sign & Continue you intend your typed name to serve as your electronic signature. You can save the documents before signing and your signed copy afterward. Contact \(contact) with questions.
+    By selecting Sign & Continue you intend your typed name to serve as your electronic signature. Tallor Technologies keeps the server copy for 5 years from signing. You can save the documents before signing and your signed copy afterward. Contact \(contact) with questions.
     """
     static let privacy = """
     ZonePilot GPS • Privacy Policy • v\(version)
     \(provider) • \(contact)
 
     Before you continue
-    The app stores your typed name, timestamp, app build, confirmations and document text locally to remember your acceptance on this installation. This receipt is shared across profiles on the device. Anyone with access to the app may view it. When you sign, Tallor Technologies also stores your typed name, a random receipt ID, server time, app build, document version, content and confirmations in a Cloudflare database for a period pending confirmation to document your agreement. The receipt does not include routes, GPS coordinates or Google account details. Cloudflare processes network information such as IP addresses to deliver the service and limit abuse. If you export a copy, you choose its destination.
+    The app stores your typed name, timestamp, app build, confirmations and document text locally to remember your acceptance on this installation. This receipt is shared across profiles on the device. Anyone with access to the app may view it. When you sign, Tallor Technologies also stores your typed name, a random receipt ID, server time, app build, document version, content and confirmations in a Cloudflare database for 5 years from signing to document your agreement. The receipt does not include routes, GPS coordinates or Google account details. Cloudflare processes network information such as IP addresses to deliver the service and limit abuse. If you export a copy, you choose its destination.
 
     Maps and search
     Opening the map connects to our Cloudflare service and external map or resource providers including Google Maps, OpenStreetMap, OpenFreeMap, jsDelivr and unpkg. They may receive your IP address, technical request information and the map area you view. Address and business searches may send text and nearby coordinates to Cloudflare, Esri and OpenStreetMap services as you type. Looking up trip addresses can send endpoint coordinates to Esri.
@@ -138,7 +138,7 @@ struct AgreementForm: View {
     @State private var submitting = false
     private var signature: String { name.trimmingCharacters(in: .whitespacesAndNewlines) }
     private var canSign: Bool {
-        false && GPSDocuments.ready && agreed && acknowledged && GPSReceipt.valid(signature)
+        GPSDocuments.ready && agreed && acknowledged && GPSReceipt.valid(signature)
     }
     var body: some View {
         NavigationStack {
@@ -154,7 +154,7 @@ struct AgreementForm: View {
                     Section {
                         Label("Before your first drive", systemImage: "location.north.circle.fill").font(.headline)
                         Text("Review these documents while parked. Online maps and routing providers receive search and route information. School alerts can miss locations.").font(.subheadline)
-                        if true { Text("Draft for review • Signing unavailable").foregroundStyle(.orange) }
+                        if !GPSDocuments.ready { Text("Draft for review • Signing unavailable").foregroundStyle(.orange) }
                     }
                     Section("Documents • v\(GPSDocuments.version)") {
                         NavigationLink("Terms of Use") { DocumentReader(title: "Terms of Use", text: GPSDocuments.terms) }
@@ -169,7 +169,7 @@ struct AgreementForm: View {
                         Toggle(GPSDocuments.notice, isOn: $acknowledged)
                         TextField("Type your full name", text: $name)
                             .textContentType(.name).textInputAutocapitalization(.words).autocorrectionDisabled()
-                        Text("Your typed name signs both confirmations. Tallor Technologies keeps the signed record for a period pending confirmation. All profiles on this device can see the local copy. Location permission is separate.").font(.footnote).foregroundStyle(.secondary)
+                        Text("Your typed name signs both confirmations. Tallor Technologies keeps the signed record for 5 years from signing. All profiles on this device can see the local copy. Location permission is separate.").font(.footnote).foregroundStyle(.secondary)
                         Button(action: sign) { Text(submitting ? "Saving…" : "Sign & Continue").frame(maxWidth: .infinity) }
                             .buttonStyle(.borderedProminent).disabled(!canSign)
                         Button("Decline") {
