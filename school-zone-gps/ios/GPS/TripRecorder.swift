@@ -32,12 +32,77 @@ struct TrackFilter {
     }
 }
 
+// Identity is the UUID, never URL equality. Directory enumeration can return
+// a relative URL for the same file that was created using an absolute URL.
+struct TripStore {
+    let folder: URL
+    private(set) var active: String? = nil
+    private var writer: FileHandle? = nil
+    var pending = Set<String>()
+    init(folder: URL) { self.folder = folder }
+
+    mutating func start(profile: String) throws {
+        guard active == nil else { return }
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        var dir = folder
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        try dir.setResourceValues(values)
+        let token = UUID().uuidString
+        let url = folder.appendingPathComponent(token, isDirectory: false)
+        var header = try JSONEncoder().encode(profile)
+        header.append(10)
+        #if os(iOS)
+        try header.write(to:url, options:[.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+        #else
+        try header.write(to:url, options:.atomic)
+        #endif
+        let handle = try FileHandle(forWritingTo:url)
+        try handle.seekToEnd()
+        writer = handle
+        active = token
+    }
+
+    func append(_ data: Data) throws {
+        guard let writer else { throw CocoaError(.fileWriteUnknown) }
+        try writer.write(contentsOf:data)
+    }
+
+    mutating func finish() throws {
+        defer { writer = nil; active = nil }
+        try writer?.close()
+    }
+
+    func ready() throws -> [URL] {
+        try FileManager.default.contentsOfDirectory(at:folder, includingPropertiesForKeys:nil, options:.skipsHiddenFiles)
+            .filter { canImport($0.lastPathComponent) }
+    }
+
+    func canImport(_ token: String) -> Bool {
+        UUID(uuidString:token) != nil && token != active && !pending.contains(token)
+    }
+
+    mutating func complete(_ token: String, saved: Bool) throws {
+        guard pending.remove(token) != nil, saved, canImport(token) else { return }
+        try FileManager.default.removeItem(at:folder.appendingPathComponent(token))
+    }
+
+    static func failure(_ error: Error) -> String {
+        let e = error as NSError
+        if (e.domain == NSCocoaErrorDomain && e.code == NSFileWriteOutOfSpaceError) ||
+           (e.domain == NSPOSIXErrorDomain && e.code == 28) {
+            return "Storage is full. Free space on this device before recording again."
+        }
+        return "Could not write GPS data (\(e.domain) \(e.code)). Reopen My mileage to retry saved points."
+    }
+}
+
 @MainActor
 final class TripRecorder: NSObject, @preconcurrency CLLocationManagerDelegate {
     weak var owner: Navigator?
     private let gps = CLLocationManager()
     private var filter = TrackFilter()
-    private var file: URL?
+    private var store = TripStore(folder: FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("TripQueue", isDirectory: true))
     private var profile = ""
     private var mode = ""
     private var started = Date()
@@ -45,11 +110,7 @@ final class TripRecorder: NSObject, @preconcurrency CLLocationManagerDelegate {
     private var distance = 0.0
     private var status = ""
     private var foreground = true
-    private var pending = Set<URL>()
     private var lastUpdate = Date.distantPast
-    private var folder: URL {
-        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("TripQueue", isDirectory: true)
-    }
     override init() {
         super.init()
         gps.delegate = self
@@ -64,19 +125,9 @@ final class TripRecorder: NSObject, @preconcurrency CLLocationManagerDelegate {
         if id != profile { stop(); profile = id; status = "" }
         switch msg["action"] {
         case "manual", "navigation":
-            guard file == nil else { report(); return }
-            let url = folder.appendingPathComponent(UUID().uuidString)
-            do {
-                try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-                var dir = folder
-                var values = URLResourceValues()
-                values.isExcludedFromBackup = true
-                try dir.setResourceValues(values)
-                var data = try JSONEncoder().encode(id)
-                data.append(10)
-                try data.write(to: url, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
-            } catch { status = "Cannot save a track. Check iPhone storage."; report(); return }
-            file = url
+            guard store.active == nil else { report(); return }
+            do { try store.start(profile:id) }
+            catch { status = TripStore.failure(error); report(); return }
             mode = msg["action"]!
             started = Date()
             count = 0
@@ -94,7 +145,7 @@ final class TripRecorder: NSObject, @preconcurrency CLLocationManagerDelegate {
         deliver()
     }
     private func enable() {
-        guard file != nil else { return }
+        guard store.active != nil else { return }
         guard gps.authorizationStatus == .authorizedAlways || gps.authorizationStatus == .authorizedWhenInUse,
               gps.accuracyAuthorization == .fullAccuracy else {
             stop("Enable Precise Location while using ZonePilot in Settings."); return
@@ -110,36 +161,36 @@ final class TripRecorder: NSObject, @preconcurrency CLLocationManagerDelegate {
         else { status = "Waiting for GPS…"; report() }
     }
     func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
-        guard let url = file else { return }
+        guard store.active != nil else { return }
         do {
             var bytes = Data()
             var delta = 0.0
+            var accepted = 0
             for fix in locations where fix.timestamp >= started {
                 status = (0...35).contains(fix.horizontalAccuracy) ? "GPS ±\(Int(max(0,fix.horizontalAccuracy))) m" : "Weak GPS signal"
                 guard let row = filter.sampleRow(fix) else { continue }
-                count += 1
+                accepted += 1
                 bytes.append(try JSONEncoder().encode(row))
                 bytes.append(10)
                 delta += row[5]
             }
             if !bytes.isEmpty {
-                let handle = try FileHandle(forWritingTo: url)
-                defer { try? handle.close() }
-                try handle.seekToEnd()
-                try handle.write(contentsOf: bytes)
+                try store.append(bytes)
+                count += accepted
                 distance += delta
             }
-        } catch { stop("Storage error. Track may be incomplete."); return }
+        } catch { stop(TripStore.failure(error)); return }
         if Date().timeIntervalSince(lastUpdate) >= 2 { report() }
     }
     func stop(_ message: String? = nil) {
-        guard file != nil else { return }
+        guard store.active != nil else { return }
         gps.stopUpdatingLocation()
         gps.allowsBackgroundLocationUpdates = false
-        file = nil
+        var failure = message
+        do { try store.finish() } catch { failure = TripStore.failure(error) }
         mode = ""
         owner?.recording = false
-        status = message ?? (count > 0 ? "Saving trip…" : "No GPS points recorded. Check GPS signal.")
+        status = failure ?? (count > 0 ? "Saving trip…" : "No GPS points recorded. Check GPS signal.")
         report()
         deliver()
     }
@@ -154,21 +205,26 @@ final class TripRecorder: NSObject, @preconcurrency CLLocationManagerDelegate {
     }
     private func deliver() {
         guard foreground, !profile.isEmpty, let web = owner?.web,
-              let files = try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys:nil) else { return }
-        for url in files where url != file && !pending.contains(url) {
+              let files = try? store.ready() else { return }
+        for url in files {
+            let token = url.lastPathComponent
             guard let raw = try? String(contentsOf:url, encoding:.utf8),
                   let first = raw.firstIndex(of:"\n"),
                   let id = try? JSONDecoder().decode(String.self,from:Data(raw[..<first].utf8)), id == profile else { continue }
             let rows = String(raw[raw.index(after:first)...])
-            if rows.isEmpty { try? FileManager.default.removeItem(at:url); continue }
-            pending.insert(url)
+            if rows.isEmpty {
+                // Only a closed session with a verified header and no samples.
+                store.pending.insert(token)
+                try? store.complete(token, saved:true)
+                continue
+            }
+            store.pending.insert(token)
             web.callAsyncJavaScript("return await (window.zpImportSamples?.(id,token,rows) ?? false)", arguments:["id":id,"token":url.lastPathComponent,"rows":rows], in:nil, in:.page) { [weak self] result in
                 guard let self else { return }
-                self.pending.remove(url)
                 let saved = (try? result.get() as? Bool) == true
-                if saved { try? FileManager.default.removeItem(at:url) }
-                if self.profile == id && self.file == nil {
-                    self.status = saved ? "Trip saved" : "Track pending. Check storage and reopen My mileage."
+                try? self.store.complete(token, saved:saved)
+                if self.profile == id && self.store.active == nil && (self.status == "Saving trip…" || self.status.isEmpty || self.status.hasPrefix("Track pending")) {
+                    self.status = saved ? "Trip saved" : "Track pending. Reopen My mileage to retry."
                     self.report()
                 }
             }
