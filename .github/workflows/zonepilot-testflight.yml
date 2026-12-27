@@ -32,7 +32,13 @@ jobs:
             curl -fsS --retry 3 --max-time 20 "https://zonepilot-agreements.luciano-barrios.workers.dev/$page" >> "$RUNNER_TEMP/published.txt"
           done
           cmp release-terms.txt "$RUNNER_TEMP/published.txt"
-      - name: Archive ZonePilot GPS with system appearance and resumable navigation
+      - name: Check live trip maps before TestFlight upload
+        run: |
+          set -euo pipefail
+          curl -fsS --retry 3 --max-time 25 'https://school-zone-gps.luciano-barrios.workers.dev/' -o "$RUNNER_TEMP/zonepilot.html"
+          grep -Fq 'function viewTrip(' "$RUNNER_TEMP/zonepilot.html"
+          grep -Fq 'Tap a trip to view its map.' "$RUNNER_TEMP/zonepilot.html"
+      - name: Archive ZonePilot GPS with trip map refresh
         run: |
           set -euo pipefail
           latest=$(ls -d /Applications/Xcode_26*.app | grep -v -i beta | sort -V | tail -1)
