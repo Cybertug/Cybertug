@@ -1,0 +1,30 @@
+name: ZonePilot receipt smoke test
+on:
+  push:
+    branches: [zonepilot/receipt-smoke-14]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: macos-15
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: |
+          set -euo pipefail
+          sed '/^struct AgreementGate/,$d' school-zone-gps/ios/GPS/Agreement.swift > "$RUNNER_TEMP/test.swift"
+          cat >> "$RUNNER_TEMP/test.swift" <<'SWIFT'
+          @main struct Synthetic {
+            static func main() async throws {
+              let id = UUID(uuidString: "FFDA729C-009B-41DB-9203-7B0D93FBCD82")!
+              let record = try await GPSReceipt.submit(name: "Synthetic QA Test Only", id: id)
+              let retry = try await GPSReceipt.submit(name: "Synthetic QA Test Only", id: id)
+              precondition(record.current && record.reference == id && record.copy == retry.copy)
+            }
+          }
+          SWIFT
+          swiftc -parse-as-library "$RUNNER_TEMP/test.swift" -o "$RUNNER_TEMP/verify"
+          "$RUNNER_TEMP/verify"
+          curl -fsS https://zonepilot-agreements.luciano-barrios.workers.dev/support | grep -q admin@tallortech.com
