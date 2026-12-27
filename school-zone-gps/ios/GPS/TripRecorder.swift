@@ -5,6 +5,15 @@ import CoreLocation
 struct TrackFilter {
     private var anchor: CLLocation?
     private var seen: Date?
+    // Preserve every valid fix. Only the distance and its start time depend on motion filtering.
+    mutating func sampleRow(_ fix: CLLocation) -> [Double]? {
+        let time = fix.timestamp.timeIntervalSince1970 * 1000
+        guard time.isFinite, CLLocationCoordinate2DIsValid(fix.coordinate),
+              fix.horizontalAccuracy.isFinite, fix.horizontalAccuracy >= 0 else { return nil }
+        let leg = segment(fix)
+        return [time, fix.coordinate.longitude, fix.coordinate.latitude, fix.horizontalAccuracy,
+                leg?[0] ?? time, leg?[6] ?? 0]
+    }
     mutating func segment(_ fix: CLLocation) -> [Double]? {
         guard CLLocationCoordinate2DIsValid(fix.coordinate), (0...35).contains(fix.horizontalAccuracy),
               seen == nil || fix.timestamp > seen! else { return nil }
@@ -32,6 +41,7 @@ final class TripRecorder: NSObject, @preconcurrency CLLocationManagerDelegate {
     private var profile = ""
     private var mode = ""
     private var started = Date()
+    private var count = 0
     private var distance = 0.0
     private var status = ""
     private var foreground = true
@@ -69,6 +79,7 @@ final class TripRecorder: NSObject, @preconcurrency CLLocationManagerDelegate {
             file = url
             mode = msg["action"]!
             started = Date()
+            count = 0
             distance = 0
             filter = TrackFilter()
             status = "Waiting for GPS…"
@@ -105,10 +116,11 @@ final class TripRecorder: NSObject, @preconcurrency CLLocationManagerDelegate {
             var delta = 0.0
             for fix in locations where fix.timestamp >= started {
                 status = (0...35).contains(fix.horizontalAccuracy) ? "GPS ±\(Int(max(0,fix.horizontalAccuracy))) m" : "Weak GPS signal"
-                guard let row = filter.segment(fix) else { continue }
+                guard let row = filter.sampleRow(fix) else { continue }
+                count += 1
                 bytes.append(try JSONEncoder().encode(row))
                 bytes.append(10)
-                delta += row[6]
+                delta += row[5]
             }
             if !bytes.isEmpty {
                 let handle = try FileHandle(forWritingTo: url)
@@ -127,7 +139,7 @@ final class TripRecorder: NSObject, @preconcurrency CLLocationManagerDelegate {
         file = nil
         mode = ""
         owner?.recording = false
-        status = message ?? (distance > 0 ? "Saving trip…" : "No movement recorded. Check GPS signal.")
+        status = message ?? (count > 0 ? "Saving trip…" : "No GPS points recorded. Check GPS signal.")
         report()
         deliver()
     }
@@ -138,7 +150,7 @@ final class TripRecorder: NSObject, @preconcurrency CLLocationManagerDelegate {
     private func report() {
         guard foreground, !profile.isEmpty else { return }
         lastUpdate = Date()
-        owner?.web.callAsyncJavaScript("window.zpTrackState?.(id,mode,meters,status)", arguments: ["id":profile,"mode":mode,"meters":distance,"status":status], in:nil, in:.page, completionHandler:nil)
+        owner?.web.callAsyncJavaScript("window.zpTrackState?.(id,mode,meters,status)", arguments: ["id":profile,"mode":mode,"meters":distance,"status":mode.isEmpty ? status : "\(count) points · \(status)"], in:nil, in:.page, completionHandler:nil)
     }
     private func deliver() {
         guard foreground, !profile.isEmpty, let web = owner?.web,
@@ -150,7 +162,7 @@ final class TripRecorder: NSObject, @preconcurrency CLLocationManagerDelegate {
             let rows = String(raw[raw.index(after:first)...])
             if rows.isEmpty { try? FileManager.default.removeItem(at:url); continue }
             pending.insert(url)
-            web.callAsyncJavaScript("return window.zpImportTrack?.(id,token,rows) ?? false", arguments:["id":id,"token":url.lastPathComponent,"rows":rows], in:nil, in:.page) { [weak self] result in
+            web.callAsyncJavaScript("return await (window.zpImportSamples?.(id,token,rows) ?? false)", arguments:["id":id,"token":url.lastPathComponent,"rows":rows], in:nil, in:.page) { [weak self] result in
                 guard let self else { return }
                 self.pending.remove(url)
                 let saved = (try? result.get() as? Bool) == true
