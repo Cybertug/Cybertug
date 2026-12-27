@@ -122,9 +122,16 @@ struct GPSReceipt: Codable {
 
 struct AgreementGate: View {
     @State private var receipt = GPSReceipt.read()
+    @State private var showingIntro = true
     var body: some View {
         if let receipt, receipt.current {
             Dashboard(receipt: receipt, resetAgreement: { self.receipt = nil })
+        } else if showingIntro {
+            PilotSplash(openingMap: false)
+                .task {
+                    try? await Task.sleep(nanoseconds: 900_000_000)
+                    if !Task.isCancelled { showingIntro = false }
+                }
         } else {
             AgreementForm(previous: receipt) { self.receipt = $0 }
         }
