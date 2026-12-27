@@ -38,7 +38,32 @@ jobs:
           curl -fsS --retry 3 --max-time 25 'https://school-zone-gps.luciano-barrios.workers.dev/' -o "$RUNNER_TEMP/zonepilot.html"
           grep -Fq 'function viewTrip(' "$RUNNER_TEMP/zonepilot.html"
           grep -Fq 'Tap a trip to view its map.' "$RUNNER_TEMP/zonepilot.html"
-      - name: Archive ZonePilot GPS with trip map refresh
+          grep -Fq 'zpImportTrack' "$RUNNER_TEMP/zonepilot.html"
+      - name: Check GPS round trip, stationary input and signal loss
+        run: |
+          set -euo pipefail
+          echo 'import CoreLocation' > "$RUNNER_TEMP/test.swift"
+          sed -n '/^struct TrackFilter {/,/^}/p' GPS/TripRecorder.swift >> "$RUNNER_TEMP/test.swift"
+          cat >> "$RUNNER_TEMP/test.swift" <<'SWIFT'
+          var f = TrackFilter()
+          func sample(_ time: Int, _ x: Int, _ accuracy: Double = 5, _ speed: Double = 1.4) -> Double {
+              let location = CLLocation(coordinate: .init(latitude: 0, longitude: Double(x)/111319.49), altitude: 0, horizontalAccuracy: accuracy, verticalAccuracy: 5, course: 0, speed: speed, timestamp: Date(timeIntervalSince1970: Double(time)))
+              return f.segment(location)?[6] ?? 0
+          }
+          var total = 0.0
+          for t in 0...1200 {
+              total += sample(t, min(t,1200-t))
+          }
+          precondition(abs(total-1200)<12)
+          precondition(sample(1201, 2, 5, 0)==0)
+          precondition(sample(1202, 900)==0)
+          precondition(sample(1203, 100, 90)==0)
+          precondition(sample(1300, 300)==0)
+          precondition(sample(1305, 310)>9)
+          print("Round trip meters",total)
+          SWIFT
+          swift "$RUNNER_TEMP/test.swift"
+      - name: Archive ZonePilot GPS with native trip recording
         run: |
           set -euo pipefail
           latest=$(ls -d /Applications/Xcode_26*.app | grep -v -i beta | sort -V | tail -1)
