@@ -38,6 +38,9 @@ jobs:
           curl -fsS --retry 3 --max-time 25 'https://school-zone-gps.luciano-barrios.workers.dev/' -o "$RUNNER_TEMP/zonepilot.html"
           grep -Fq 'function viewTrip(' "$RUNNER_TEMP/zonepilot.html"
           grep -Fq 'Tap a trip to view its map.' "$RUNNER_TEMP/zonepilot.html"
+          for feature in pilotRecord pilotPreview pilotErase pilotGuest; do
+            grep -Fq "$feature" "$RUNNER_TEMP/zonepilot.html"
+          done
           grep -Fq 'zpImportSamples' "$RUNNER_TEMP/zonepilot.html"
       - name: Check GPS round trip, stationary input and signal loss
         run: |
