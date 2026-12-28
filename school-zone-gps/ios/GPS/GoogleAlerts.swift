@@ -128,7 +128,7 @@ private final class GuideController: UIViewController {
         }
         map.isTrafficEnabled = true
         map.settings.showsIncidentCards = true
-        map.settings.navigationReportIncidentButtonEnabled = true
+        map.settings.isNavigationReportIncidentButtonEnabled = true
         nav.shouldDisplayPrompts = true
         nav.avoidsHighways = destination.highways
         nav.avoidsTolls = destination.tolls
