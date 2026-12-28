@@ -213,6 +213,7 @@ struct Dashboard: View {
             if Navigator.googleEnabled { _ = GIDSignIn.sharedInstance.handle(url) }
         }
         .onChange(of: phase) { model.setActive($0 == .active) }
+        .fullScreenCover(item: $model.alertDestination) { GoogleAlertScreen(destination: $0) }
         .sheet(isPresented: $model.info) {
             NavigationStack {
                 List {
@@ -266,6 +267,7 @@ struct WebMap: UIViewRepresentable {
 @MainActor
 final class Navigator: NSObject, ObservableObject, WKNavigationDelegate, WKUIDelegate, @preconcurrency CLLocationManagerDelegate {
     static let home = URL(string: "https://school-zone-gps.luciano-barrios.workers.dev/")!
+    @Published var alertDestination: AlertDestination?
     @Published var info = false
     @Published var loading = true
     @Published var problem: String?
@@ -290,6 +292,7 @@ final class Navigator: NSObject, ObservableObject, WKNavigationDelegate, WKUIDel
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .default()
         let bridge = """
+        window.zonePilotAlerts = \(GoogleAlertScreen.ready);
         window.zonePilotGoogle = \(Self.googleEnabled);
         window.addEventListener('load', () => {
           const update = () => window.webkit.messageHandlers.follow.postMessage(document.body.classList.contains('navMode'));
@@ -468,6 +471,11 @@ final class WeakHandler: NSObject, WKScriptMessageHandler {
             return
         }
         if message.name == "mapMenu" {
+            if let data = message.body as? [String: Any], data["command"] as? String == "trafficAlerts",
+               let model, !model.following, model.alertDestination == nil, GoogleAlertScreen.ready {
+                model.alertDestination = AlertDestination(data)
+                return
+            }
             switch message.body as? String {
             case "googleSignIn", "googleSignOut", "googleRestore":
                 if let command = message.body as? String { model?.accountAction(command) }
