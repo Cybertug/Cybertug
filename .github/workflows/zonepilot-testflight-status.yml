@@ -38,9 +38,9 @@ jobs:
               with urllib.request.urlopen(req,timeout=20) as res: return json.load(res)['data']
           for attempt in range(10):
               latest=get('builds?filter%5Bapp%5D=6852443218&sort=-uploadedDate&limit=1')[0]
-              if int(latest['attributes']['version']) >= 25 and latest['attributes']['processingState']=='VALID': break
+              if int(latest['attributes']['version']) >= 26 and latest['attributes']['processingState']=='VALID': break
               time.sleep(20)
-          assert int(latest['attributes']['version']) >= 25, "Waiting for build 25"
+          assert int(latest['attributes']['version']) >= 26, "Waiting for build 26"
           print('Latest ZonePilot build',latest['attributes']['version'],latest['attributes']['processingState'])
           builds=get('betaGroups/45ccaa39-c1f1-42e5-8014-9bd16eade3f4/builds?limit=100')
           print('Internal group valid builds',sorted([b['attributes']['version'] for b in builds if b['attributes']['processingState']=='VALID' and not b['attributes']['expired']]))
