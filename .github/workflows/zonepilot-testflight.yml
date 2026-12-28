@@ -83,6 +83,20 @@ jobs:
           for i in 1...20 { driveFix(4540+i,5*i,5) }
           precondition(departures == 2 && abs(driven-1300) < 5)
           print("Drive tests passed: drift, walking, poor fixes, round trip, traffic stop and second departure")
+          drive = TrackFilter.Drive()
+          mileage = TrackFilter()
+          driven = 0
+          departures = 0
+          parked = 0
+          kept = 0
+          for i in 0...10 { driveFix(5000+i*12, i*120, -1, 26) }
+          for i in 1...10 { driveFix(5120+i*12, 1200-i*120, -1, 26) }
+          precondition(departures == 1 && kept == 21 && abs(driven-2400) < 5)
+          for i in 1...20 { driveFix(5240+i*12, 0, -1, 26) }
+          precondition(parked == 1 && departures == 1)
+          for i in 1...100 { driveFix(5480+i*12, i%25, -1, 26) }
+          precondition(departures == 1)
+          print("Sparse GPS round trip, unavailable speed and parked drift passed")
           var f = TrackFilter()
           var samples = [[Double]]()
           func sample(_ time: Int, _ x: Int, _ accuracy: Double = 5, _ speed: Double = 1.4) -> Double {
