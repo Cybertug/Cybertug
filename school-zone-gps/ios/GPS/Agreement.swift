@@ -121,12 +121,20 @@ struct GPSReceipt: Codable {
 }
 
 struct AgreementGate: View {
+    @State private var review = false
+    @State private var explained = CLLocationManager().authorizationStatus != .notDetermined
     @State private var receipt = GPSReceipt.read()
     var body: some View {
         if let receipt, receipt.current {
-            Dashboard(receipt: receipt, resetAgreement: { self.receipt = nil })
-        } else {
+            if explained {
+                Dashboard(receipt: receipt, resetAgreement: { self.receipt = nil; review = false })
+            } else {
+                PilotIntro(location: true) { explained = true }
+            }
+        } else if review {
             AgreementForm(previous: receipt) { self.receipt = $0 }
+        } else {
+            PilotIntro(location: false) { review = true }
         }
     }
 }
@@ -245,6 +253,78 @@ struct ReceiptControls: View {
                 }
                 .alert("Couldn’t delete the receipt", isPresented: $failed) { Button("OK") {} }
             if model.following { Text("Exit navigation before deleting the receipt.") }
+        }
+    }
+}
+
+import CoreLocation
+
+struct PilotPaper<Content: View>: View {
+    @Environment(\.colorScheme) var scheme
+    @ViewBuilder var content: () -> Content
+    var body: some View {
+        GeometryReader { geo in
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) { content() }
+                    .font(.system(size: 16)).lineSpacing(4)
+                    .frame(maxWidth: 570, minHeight: max(0, geo.size.height - 44), alignment: .topLeading)
+                    .padding(.horizontal, 24).padding(.vertical, 22)
+                    .frame(maxWidth: .infinity)
+            }
+        }
+        .foregroundColor(scheme == .dark ? Color(white: 0.92) : Color(white: 0.13))
+        .background((scheme == .dark ? Color(red: 0.106, green: 0.114, blue: 0.122) : Color.white).ignoresSafeArea())
+        .tint(scheme == .dark ? pilotGold : Color(red: 0.02, green: 0.28, blue: 0.56))
+    }
+}
+let pilotGold = Color(red: 1, green: 0.83, blue: 0.21)
+struct PilotCTA: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label.font(.system(size: 16, weight: .semibold))
+            .foregroundColor(Color(white: 0.12)).frame(maxWidth: .infinity).frame(minHeight: 50)
+            .background(pilotGold, in: Capsule()).opacity(configuration.isPressed ? 0.7 : 1)
+    }
+}
+struct PilotItems: View {
+    let lines: [String]
+    var body: some View {
+        ForEach(lines, id: \.self) { item in
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                Text("•")
+                Text(item).fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+}
+struct PilotIntro: View {
+    let location: Bool
+    let next: () -> Void
+    var body: some View {
+        NavigationStack {
+            PilotPaper {
+                Text(location ? "Your location" : "Welcome to ZonePilot GPS").font(.system(size: 26, weight: .semibold)).padding(.top,18)
+                if location {
+                    Text("ZonePilot uses your location to")
+                    PilotItems(lines: ["Show where you are on the map", "Guide turns and arrival time", "Alert you near mapped school points", "Record trips only if you turn that on"])
+                    Text("During navigation or trip recording, location stays on when the screen is locked. Your device shows an indicator while it is in use.")
+                    Text("Your device will ask for permission next. You can change it at any time in Settings.").foregroundStyle(.secondary)
+                } else {
+                    Text("Before your first drive, please read this while parked.").foregroundStyle(.secondary)
+                    PilotItems(lines: ["Routes and school circles are estimates and may miss locations. Follow posted signs and traffic laws.", "Do not handle the phone while driving.", "Search, map and route requests are sent to our map providers."])
+                    VStack(spacing: 0) {
+                        Divider()
+                        ForEach(["Terms of Use","Privacy Policy"], id: \.self) { name in
+                            NavigationLink { DocumentReader(title: name, text: name == "Terms of Use" ? GPSDocuments.terms : GPSDocuments.privacy) } label: {
+                                HStack { Text(name); Spacer(); Image(systemName: "chevron.right").foregroundStyle(.secondary).font(.footnote) }.frame(minHeight: 50).contentShape(Rectangle())
+                            }.buttonStyle(.plain)
+                            Divider()
+                        }
+                    }
+                }
+                Spacer(minLength: 12)
+                if !location { Text("Review and sign the Terms of Use and Privacy Policy on the next screen.").font(.footnote).foregroundStyle(.secondary) }
+                Button(location ? "Continue" : "Agree and continue", action: next).buttonStyle(PilotCTA())
+            }
         }
     }
 }
