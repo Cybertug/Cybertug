@@ -36,8 +36,9 @@ jobs:
           def get(path):
               req=urllib.request.Request('https://api.appstoreconnect.apple.com/v1/'+path,headers={'Authorization':'Bearer '+token})
               with urllib.request.urlopen(req,timeout=20) as res: return json.load(res)['data']
-          for attempt in range(10):
+          for attempt in range(18):
               latest=get('builds?filter%5Bapp%5D=6852443218&sort=-uploadedDate&limit=1')[0]
+              print("Latest build", latest['attributes']['version'],latest['attributes']['processingState'],flush=True)
               if int(latest['attributes']['version']) >= 26 and latest['attributes']['processingState']=='VALID': break
               time.sleep(20)
           assert int(latest['attributes']['version']) >= 26, "Waiting for build 26"
