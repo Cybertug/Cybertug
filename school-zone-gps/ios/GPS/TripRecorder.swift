@@ -317,6 +317,17 @@ final class TripRecorder: NSObject, @preconcurrency CLLocationManagerDelegate {
         report()
         deliver()
     }
+    func eraseQueue(for id: String) throws {
+        guard mode.isEmpty, store.pending.isEmpty else { throw CocoaError(.fileWriteUnknown) }
+        guard FileManager.default.fileExists(atPath: store.folder.path) else { return }
+        for url in try store.ready() {
+            let raw = try Data(contentsOf: url)
+            guard let end = raw.firstIndex(of: 10) else { throw CocoaError(.fileReadCorruptFile) }
+            let ownerID = try JSONDecoder().decode(String.self, from: Data(raw[..<end]))
+            if ownerID == id { try FileManager.default.removeItem(at: url) }
+        }
+        if profile == id { profile = ""; status = ""; distance = 0; count = 0 }
+    }
     func active(_ value: Bool) {
         foreground = value
         if value {
