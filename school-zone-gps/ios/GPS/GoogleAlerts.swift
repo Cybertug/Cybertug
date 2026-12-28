@@ -126,6 +126,7 @@ private final class GuideController: UIViewController {
             fail?("Google navigation is unavailable.")
             return
         }
+        // Show incident callouts on nearby roads as well as along the selected route.
         map.isTrafficEnabled = true
         map.settings.showsIncidentCards = true
         map.settings.isNavigationReportIncidentButtonEnabled = true

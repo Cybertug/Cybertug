@@ -17,6 +17,11 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - name: Use the same Xcode 26 SDK as TestFlight
+        run: |
+          latest=$(ls -d /Applications/Xcode_26*.app | grep -v -i beta | sort -V | tail -1)
+          sudo xcode-select -s "$latest/Contents/Developer"
+          xcodebuild -version
       - run: brew install xcodegen
         env:
           HOMEBREW_NO_AUTO_UPDATE: '1'
