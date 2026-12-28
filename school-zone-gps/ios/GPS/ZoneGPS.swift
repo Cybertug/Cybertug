@@ -1,5 +1,6 @@
 import SwiftUI
 import GoogleSignIn
+import AuthenticationServices
 import WebKit
 import CoreLocation
 import SafariServices
@@ -134,7 +135,6 @@ struct Dashboard: View {
     let receipt: GPSReceipt
     let resetAgreement: () -> Void
     @StateObject private var model = Navigator()
-    @State private var confirmReload = false
     @Environment(\.scenePhase) private var phase
     var body: some View {
         VStack(spacing: 0) {
@@ -164,46 +164,9 @@ struct Dashboard: View {
             if Navigator.googleEnabled { _ = GIDSignIn.sharedInstance.handle(url) }
         }
         .onChange(of: phase) { model.setActive($0 == .active) }
-        .sheet(isPresented: $model.info) {
-            NavigationStack {
-                List {
-                    Section("Trip maps") {
-                        Text("In My mileage, turn on Record trips to start. GPS stays active when locked and resumes when you reopen the app. Turn it off to save. Tap a trip to explore the recorded GPS track. Older trips may show only saved stops.")
-                        LabeledContent("App build", value: Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "—")
-                        Button {
-                            confirmReload = true
-                        } label: {
-                            Label("Reload map", systemImage: "arrow.clockwise")
-                        }
-                        .disabled(model.following || model.recording || model.loading)
-                        .alert("Reload the map?", isPresented: $confirmReload) {
-                            Button("Cancel", role: .cancel) {}
-                            Button("Reload") {
-                                guard !model.following, !model.recording, !model.loading else { return }
-                                model.info = false
-                                model.open()
-                            }
-                        } message: {
-                            Text("This clears the current search and route preview. Saved trips stay on this device.")
-                        }
-                        if model.recording { Text("Turn off Record trips in My mileage to save before reloading.").font(.footnote) }
-                        if model.following { Text("Exit navigation to reload the map.").font(.footnote) }
-                    }
-                    ReceiptControls(receipt: receipt, reset: resetAgreement, model: model)
-                    Section("Florida coverage") {
-                        Text("The circles use school points, not property boundaries. Records may be incomplete. This app cannot establish legal clearance or safe parking.")
-                        Text("NCES school points • public 2025–26 and private 2023–24. Road data © OpenStreetMap contributors.")
-                    }
-                    Section("Location and privacy") {
-                        Text("This app requires internet access. Address searches and route coordinates are sent to online mapping and routing services, including Esri, OSRM and Valhalla. During navigation, Live Activities use location in the background for turns and ETA. Open ZonePilot for route changes and school alerts. Tap Exit to stop.")
-                        Text("Mileage recording is optional. Recorded GPS tracks and trip summaries stay on this device, separately for guests and each Google profile. Online map providers receive the area you view. Signing out does not erase history.")
-                        Button("Open Settings") {
-                            if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
-                        }
-                    }
-                }.navigationTitle("ZonePilot GPS")
-                .toolbar { Button("Done") { model.info = false } }
-            }
+        .fullScreenCover(isPresented: $model.info) {
+            PilotFlow(model: model, receipt: receipt, reset: resetAgreement)
+                .preferredColorScheme(model.night.map { $0 ? .dark : .light })
         }
     }
 }
@@ -218,6 +181,17 @@ struct WebMap: UIViewRepresentable {
 final class Navigator: NSObject, ObservableObject, WKNavigationDelegate, WKUIDelegate, @preconcurrency CLLocationManagerDelegate {
     static let home = URL(string: "https://school-zone-gps.luciano-barrios.workers.dev/")!
     @Published var info = false
+    @Published var screen = "settings"
+    @Published var label = ""
+    @Published var profileID = "guest"
+    @Published var accountError = ""
+    @Published var night: Bool?
+    func present(_ name: String) {
+        guard !info, !following || name == "consent" else { return }
+        accountError = ""
+        screen = name
+        info = true
+    }
     @Published var loading = true
     @Published var problem: String?
     @Published var following = false
@@ -241,8 +215,12 @@ final class Navigator: NSObject, ObservableObject, WKNavigationDelegate, WKUIDel
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .default()
         let bridge = """
+        window.zonePilotScreens = true;
         window.zonePilotGoogle = \(Self.googleEnabled);
+        const syncTheme = () => window.webkit.messageHandlers.mapMenu.postMessage(document.documentElement.dataset.theme==='dark'?'darkUI':'lightUI');
         window.addEventListener('load', () => {
+          syncTheme();
+          new MutationObserver(syncTheme).observe(document.documentElement,{attributes:true,attributeFilter:['data-theme']});
           const update = () => window.webkit.messageHandlers.follow.postMessage(document.body.classList.contains('navMode'));
           new MutationObserver(update).observe(document.body, {attributes:true,attributeFilter:['class']});
           update();
@@ -422,7 +400,11 @@ final class WeakHandler: NSObject, WKScriptMessageHandler {
             switch message.body as? String {
             case "googleSignIn", "googleSignOut", "googleRestore":
                 if let command = message.body as? String { model?.accountAction(command) }
-            case "about": model?.info = true
+            case "about": model?.present("settings")
+            case "lightUI": model?.night = false
+            case "darkUI": model?.night = true
+            case "outside", "denied", "consent", "login":
+                if let name = message.body as? String { model?.present(name) }
             case "reload": model?.open()
             case "location": model?.locate()
             default: break
@@ -431,5 +413,226 @@ final class WeakHandler: NSObject, WKScriptMessageHandler {
         }
         guard let value = message.body as? Bool else { return }
         model?.setFollowing(value)
+    }
+}
+
+struct PilotFlow: View {
+    @ObservedObject var model: Navigator
+    let receipt: GPSReceipt
+    let reset: () -> Void
+    @Environment(\.colorScheme) var scheme
+    @State private var origin = ""
+    @State private var destination = ""
+    @State private var busy = false
+    @State private var eraseID = ""
+    @State private var reload = false
+    @State private var error = ""
+    var device: String { UIDevice.current.userInterfaceIdiom == .pad ? "iPad" : "iPhone" }
+    var accent: Color { scheme == .dark ? pilotGold : Color(red:0.02, green:0.28, blue:0.56) }
+    var danger: Color { scheme == .dark ? Color(red:1,green:0.58,blue:0.53) : Color(red:0.76,green:0.08,blue:0.08) }
+    func close() { model.info = false }
+    func run(_ js: String) { close(); model.web.evaluateJavaScript(js, completionHandler:nil) }
+    func access() { if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) } }
+    func heading(_ title: String, back: String? = nil) -> some View {
+        HStack {
+            Text(title).font(.system(size:20,weight:.semibold))
+            Spacer()
+            Button { if let back { model.screen = back } else { close() } } label: {
+                Image(systemName:"xmark").font(.system(size:18)).foregroundStyle(.secondary).frame(width:44,height:44)
+            }.buttonStyle(.plain).accessibilityLabel("Close").padding(.trailing,-10)
+        }
+    }
+    func title(_ value:String) -> some View {
+        Text(value).font(.system(size:26,weight:.semibold)).padding(.top,18)
+    }
+    func secondary(_ name:String, action:@escaping ()->Void) -> some View {
+        Button(action:action) { Text(name).fontWeight(.medium).frame(maxWidth:.infinity,minHeight:44).foregroundColor(accent) }
+    }
+    func row(_ name:String, value:String? = nil) -> some View {
+        VStack(spacing:0) {
+            HStack {
+                Text(name)
+                Spacer()
+                if let value { Text(value).foregroundStyle(.secondary).multilineTextAlignment(.trailing) }
+                else { Image(systemName:"chevron.right").font(.footnote).foregroundStyle(.secondary) }
+            }.frame(minHeight:50).contentShape(Rectangle())
+            Divider()
+        }
+    }
+    func field(_ name:String, prompt:String, value:Binding<String>) -> some View {
+        VStack(alignment:.leading, spacing:6) {
+            Text(name).font(.footnote).foregroundStyle(.secondary)
+            TextField(prompt, text:value).textContentType(.fullStreetAddress).padding(.horizontal,14).frame(minHeight:50)
+                .overlay(RoundedRectangle(cornerRadius:8).stroke(Color.secondary.opacity(0.6)))
+        }
+    }
+    var body: some View {
+        NavigationStack {
+            PilotPaper {
+                switch model.screen {
+                case "login": login
+                case "consent": consent
+                case "denied", "preview", "outside": location
+                case "erase", "erased": deletion
+                case "help": help
+                case "credits": credits
+                default: settings
+                }
+                if !error.isEmpty { Text(error).foregroundColor(danger).font(.footnote) }
+                if !model.accountError.isEmpty { Text(model.accountError).foregroundColor(danger).font(.footnote) }
+            }.disabled(busy)
+        }.interactiveDismissDisabled(busy)
+    }
+    @ViewBuilder var location: some View {
+        if model.screen == "outside" {
+            title("ZonePilot works in Florida")
+            Text("You seem to be outside Florida. Routes and school points are available only in Florida for now.")
+            Text("You can look around the map and preview a route between two Florida addresses.")
+            Text("Example: Tampa International Airport to Ybor City, Tampa.").foregroundStyle(.secondary)
+            Spacer()
+            Button("Preview a Florida route") { model.screen = "preview" }.buttonStyle(PilotCTA())
+            secondary("Just look at the map") { run("window.pilotFlorida()") }
+        } else {
+            title(model.screen == "preview" ? "Preview a Florida route" : "Location is off")
+            Text("You can still search and preview routes. Type where you are starting from.")
+            field("Starting address",prompt:"Street, city",value:$origin)
+            field("Destination",prompt:"Address or business",value:$destination)
+            Text("Turn-by-turn guidance, alerts and trip recording need location access.").font(.footnote).foregroundStyle(.secondary)
+            Spacer()
+            Button("Preview route") {
+                guard !origin.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty, !destination.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty else { error = "Enter both addresses."; return }
+                model.web.callAsyncJavaScript("window.pilotPreview(a,b)",arguments:["a":origin,"b":destination],in:nil,in:.page,completionHandler:nil)
+                close()
+            }.buttonStyle(PilotCTA())
+            if model.screen == "denied" { secondary("Open \(device) Settings") { close(); access() } }
+            secondary("Just look at the map") { run("window.pilotFlorida()") }
+        }
+    }
+    @ViewBuilder var login: some View {
+        title("Sign in")
+        Text("Signing in is optional. It keeps your mileage in a separate profile on this \(device).")
+        Text("Trips are not uploaded. We use your profile ID and available name and email to identify your local profile.").foregroundStyle(.secondary)
+        Spacer()
+        SignInWithAppleButton(.signIn) { request in
+            request.requestedScopes = [.email]
+        } onCompletion: { result in
+            if case let .success(response) = result, let credential = response.credential as? ASAuthorizationAppleIDCredential {
+                model.appleProfile(credential.user, email:credential.email, reveal:true)
+            } else { error = "Apple sign-in was not completed." }
+        }.signInWithAppleButtonStyle(scheme == .dark ? .white : .black).frame(height:50).clipShape(Capsule())
+        Button { model.accountAction("googleSignIn") } label: {
+            Text("Sign in with Google").fontWeight(.medium).frame(maxWidth:.infinity,minHeight:50).overlay(Capsule().stroke(Color.secondary))
+        }.buttonStyle(.plain)
+        secondary("Continue without an account") { run("window.pilotGuest()") }
+        NavigationLink { DocumentReader(title:"Privacy Policy",text:GPSDocuments.privacy) } label: { Text("Privacy Policy").underline().font(.footnote).foregroundColor(accent) }
+    }
+    @ViewBuilder var consent: some View {
+        title("Record your trips?")
+        Text("When this is on, ZonePilot detects driving and saves")
+        PilotItems(lines:["Date, start and end time","The GPS track and miles","Where each trip starts and ends"])
+        Text("Recording continues when the screen is locked. Your \(device) shows the location indicator the whole time.")
+        Text("Trips stay on this \(device). To show street names, the start and end points are sent to Esri. Turn recording off or delete trips at any time in My mileage.").foregroundStyle(.secondary)
+        Spacer()
+        Button("Turn on recording") { run("window.pilotRecord()") }.buttonStyle(PilotCTA())
+        secondary("Not now") { close() }
+    }
+
+    @ViewBuilder var settings: some View {
+        heading("Settings")
+        Text("Account").font(.footnote.bold()).foregroundStyle(.secondary)
+        VStack(spacing:0) {
+            row(model.profileID == "guest" ? "Profile" : "Signed in as",value:model.label.isEmpty ? "Guest on this device" : model.label)
+            Button(model.profileID == "guest" ? "Sign in" : "Sign out") {
+                if model.profileID == "guest" { model.screen = "login" }
+                else { model.accountAction("googleSignOut") }
+            }.foregroundColor(accent).frame(maxWidth:.infinity,minHeight:50,alignment:.leading).disabled(model.recording || model.authBusy)
+            Divider()
+        }
+        Text("Privacy").font(.footnote.bold()).foregroundStyle(.secondary)
+        VStack(spacing:0) {
+            NavigationLink { DocumentReader(title:"Privacy Policy",text:GPSDocuments.privacy) } label: { row("Privacy Policy") }
+            NavigationLink { DocumentReader(title:"Terms of Use",text:GPSDocuments.terms) } label: { row("Terms of Use") }
+            Button(action:access) { row("Location access") }
+            Button { eraseID = model.profileID; model.screen = "erase" } label: { row("Delete account and data").foregroundColor(danger) }.disabled(model.authBusy)
+        }.buttonStyle(.plain)
+        Text("Help").font(.footnote.bold()).foregroundStyle(.secondary)
+        VStack(spacing:0) {
+            Button { model.screen = "help" } label: { row("Help and contact") }
+            Button { model.screen = "credits" } label: { row("Map data and credits") }
+            row("Version",value:(Bundle.main.object(forInfoDictionaryKey:"CFBundleShortVersionString") as? String ?? "1.0.0") + " (" + (Bundle.main.object(forInfoDictionaryKey:"CFBundleVersion") as? String ?? "—") + ")")
+            NavigationLink { List { ReceiptControls(receipt:receipt,reset:reset,model:model) }.navigationTitle("Agreement") } label: { row("Signed agreement") }.disabled(model.recording)
+            Button { reload = true } label: { row("Reload map") }.disabled(model.recording || model.following)
+                .alert("Reload map and clear the current search?",isPresented:$reload) {
+                    Button("Cancel",role:.cancel) {}
+                    Button("Reload") { close(); model.open() }
+                }
+        }.buttonStyle(.plain)
+        if model.recording { Text("Turn off Record trips before switching profiles, deleting data or reloading.").font(.footnote) }
+    }
+    @ViewBuilder var deletion: some View {
+        if model.screen == "erased" {
+            title("Your local data was deleted")
+            Text("This profile’s trips, tracks and mileage are gone. Trip recording is off.")
+            Text("You can keep using the map without an account. Your signed agreement is separate.").foregroundStyle(.secondary)
+            Spacer()
+            Button("Done") { close() }.buttonStyle(PilotCTA())
+        } else {
+            heading("Delete account and data",back:"settings")
+            Text("This permanently deletes the following data for \(model.label.isEmpty ? "the guest profile" : model.label) on this \(device).")
+            PilotItems(lines:["All trips, GPS tracks and mileage for this profile","Your local ZonePilot profile and saved sign-in on this device"])
+            Text("Your Apple or Google account is not deleted. Map providers may keep request logs under their own rules.").foregroundStyle(.secondary)
+            Text("The signed agreement is shared across profiles. Tallor keeps the server copy for five years. To request removal, contact support.")
+            Link("Request agreement deletion",destination:URL(string:"mailto:admin@tallortech.com?subject=ZonePilot%20agreement%20deletion")!).foregroundColor(accent)
+            Text("Save any mileage you need before deleting.").foregroundStyle(.secondary)
+            Spacer()
+            if model.recording { Text("Turn off Record trips in My mileage first.").foregroundColor(danger) }
+            Button {
+                busy = true
+                Task { @MainActor in
+                    defer { busy = false }
+                    do { try await model.eraseProfile(eraseID); error = ""; model.screen = "erased" }
+                    catch { self.error = "Deletion could not be completed. Wait for trip saving to finish, then try again." }
+                }
+            } label: {
+                Text(busy ? "Deleting…" : "Delete profile and trips").foregroundColor(danger).frame(maxWidth:.infinity,minHeight:50).overlay(Capsule().stroke(danger))
+            }.disabled(model.recording || model.authBusy || model.profileID != eraseID)
+            secondary("Cancel") { error = ""; model.screen = "settings" }
+        }
+    }
+    @ViewBuilder var help: some View {
+        heading("Help and contact",back:"settings")
+        Text("Questions, problems or privacy requests?")
+        Link("admin@tallortech.com",destination:URL(string:"mailto:admin@tallortech.com")!).foregroundColor(accent)
+        Text("Please leave out your home address and routes.").foregroundStyle(.secondary)
+        Text("Common questions").font(.footnote.bold()).foregroundStyle(.secondary).padding(.top)
+        VStack(spacing:0) {
+            ForEach(["Allow or change location","Stop navigation or recording","Delete a trip","School circles and coverage"], id:\.self) { item in
+                DisclosureGroup {
+                    switch item {
+                    case "Allow or change location": Button("Open Settings and enable Precise Location",action:access).foregroundColor(accent)
+                    case "Stop navigation or recording": Text("Tap Exit to end navigation. In My mileage, turn off Record trips to finish recording and save.")
+                    case "Delete a trip": Text("Open My mileage, tap the three dots beside a trip, choose Delete trip and confirm.")
+                    default: Text("Florida school circles use mapped points, not property boundaries. Data may be incomplete and cannot establish legal clearance.")
+                    }
+                } label: { Text(item).frame(minHeight:50) }
+                Divider()
+            }
+            Link(destination:URL(string:"https://zonepilot-agreements.luciano-barrios.workers.dev/support")!) { row("Open the support page") }
+        }
+        Text("TALLOR TECHNOLOGIES").font(.caption).foregroundStyle(.secondary)
+    }
+    @ViewBuilder var credits: some View {
+        heading("Map data and credits",back:"settings")
+        ForEach(["Google Maps|Map, satellite and traffic. Google terms and privacy policy apply.","OpenStreetMap contributors|Road data, Open Database License (ODbL)","OSRM and Valhalla|Route calculation","Esri|Address and business search","OpenFreeMap|Backup map","NCES, U.S. Department of Education|School points, public 2025–26 and private 2023–24"], id:\.self) { entry in
+            VStack(alignment:.leading,spacing:3) {
+                Text(entry.components(separatedBy:"|")[0])
+                Text(entry.components(separatedBy:"|")[1]).foregroundStyle(.secondary).font(.footnote)
+                Divider().padding(.top,8)
+            }
+        }
+        Link("Google Maps additional terms",destination:URL(string:"https://maps.google.com/help/terms_maps/")!).foregroundColor(accent)
+        Link("Google Privacy Policy",destination:URL(string:"https://policies.google.com/privacy")!).foregroundColor(accent)
+        Link("OpenStreetMap copyright",destination:URL(string:"https://www.openstreetmap.org/copyright")!).foregroundColor(accent)
+        Text("School circles are not property lines or legal boundaries.").font(.footnote).foregroundStyle(.secondary)
     }
 }
