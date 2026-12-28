@@ -11,6 +11,38 @@ struct TrackFilter {
         private var moving: CLLocation?
         private var driving = false
         private var fast: [CLLocation] = []
+        // Independent evidence for sparse updates or missing Doppler speed.
+        private var progress: [CLLocation] = []
+        private mutating func roadMotion(_ fix: CLLocation) -> Bool {
+            guard fix.horizontalAccuracy <= 35 else { return false }
+            let now = fix.timestamp
+            progress.removeAll { now.timeIntervalSince($0.timestamp) > 60 }
+            if let previous = progress.last {
+                let seconds = now.timeIntervalSince(previous.timestamp)
+                guard seconds >= 2 else { return false }
+                if seconds > 30 || fix.distance(from: previous) > seconds * 65 {
+                    progress.removeAll()
+                }
+            }
+            progress.append(fix)
+            guard progress.count >= 3 else { return false }
+            for start in progress.dropLast(2).reversed() {
+                let elapsed = now.timeIntervalSince(start.timestamp)
+                let meters = fix.distance(from: start)
+                guard elapsed >= 8, meters >= max(75, 2 * (start.horizontalAccuracy + fix.horizontalAccuracy)),
+                      meters / elapsed >= 4.5, meters / elapsed <= 65 else { continue }
+                for mid in progress where mid.timestamp > start.timestamp && mid.timestamp < now {
+                    let left = mid.timestamp.timeIntervalSince(start.timestamp)
+                    let right = now.timeIntervalSince(mid.timestamp)
+                    let a = mid.distance(from: start), b = fix.distance(from: mid)
+                    if left >= 4 && right >= 4 && a >= max(18, 3.6 * left) && b >= max(18, 3.6 * right)
+                        && a <= 65 * left && b <= 65 * right && a + b <= 1.6 * meters {
+                        return true
+                    }
+                }
+            }
+            return false
+        }
 
         mutating func receive(_ f: CLLocation) -> Event {
             let t = f.timestamp
@@ -22,24 +54,28 @@ struct TrackFilter {
             let accurate = f.horizontalAccuracy <= 20
             if driving, let last = moving {
                 // Require a sustained stop, not just a red light. A signal gap alone isn't a stop.
-                if accurate && f.speed >= 0 && f.speed < 1.2 &&
+                if f.horizontalAccuracy <= 35 && f.speed < 1.2 &&
                    t.timeIntervalSince(last.timestamp) >= 180 && f.distance(from: last) <= 40 {
                     self = Drive()
                     buffer = [f]
                     latest = t
                     return .parked
                 }
-                if accurate && (f.speed >= 1.2 || f.distance(from: last) > 40) { moving = f }
+                if f.horizontalAccuracy <= 35 && (f.speed >= 1.2 || f.distance(from: last) > 40) { moving = f }
                 return .points([f])
             }
-            if gap > 10 { buffer.removeAll(); fast.removeAll() }
+            if gap > 30 { buffer.removeAll(); fast.removeAll(); progress.removeAll() }
+            buffer.append(f)
+            buffer.removeAll { t.timeIntervalSince($0.timestamp) > 75 }
+            if roadMotion(f), let origin = buffer.firstIndex(where: { $0.horizontalAccuracy <= 35 }) {
+                return depart(f, origin)
+            }
             if accurate && f.speed >= 0 && f.speed < 0.7 {
-                buffer = [f]
+                if buffer.allSatisfy({ f.distance(from: $0) < 15 }) { buffer = [f] }
                 fast.removeAll()
                 return .waiting
             }
-            buffer.append(f)
-            buffer.removeAll { t.timeIntervalSince($0.timestamp) > 35 }
+
             fast.removeAll { t.timeIntervalSince($0.timestamp) > 12 }
             guard accurate else { return .waiting }
             if f.speed >= 0 && f.speed < 2 { fast.removeAll() }
@@ -52,14 +88,23 @@ struct TrackFilter {
             guard fast.count >= 3, let first = fast.first,
                   t.timeIntervalSince(first.timestamp) >= 4,
                   f.distance(from: first) >= 14,
-                  let origin = buffer.firstIndex(where: { $0.horizontalAccuracy <= 20 }) else { return .waiting }
+                  let origin = buffer.firstIndex(where: { $0.horizontalAccuracy <= 20 && t.timeIntervalSince($0.timestamp) <= 35 }) else { return .waiting }
             let start = buffer[origin]
             let displacement = f.distance(from: start)
             guard displacement >= max(50, 1.5 * (start.horizontalAccuracy + f.horizontalAccuracy)),
                   displacement <= t.timeIntervalSince(start.timestamp) * 65 else { return .waiting }
+            return depart(f, origin)
+        }
+
+        private mutating func depart(_ f: CLLocation, _ origin: Int) -> Event {
+            progress.removeAll()
             driving = true
             moving = f
-            let points = Array(buffer[origin...])
+            var first = origin
+            while first + 1 < buffer.count && buffer[first].speed >= 0 && buffer[first].speed < 0.7 &&
+                  buffer[first + 1].speed >= 0 && buffer[first + 1].speed < 0.7 &&
+                  buffer[first + 1].distance(from: buffer[origin]) < 15 { first += 1 }
+            let points = Array(buffer[first...])
             buffer.removeAll()
             fast.removeAll()
             return .points(points)
@@ -176,6 +221,7 @@ final class TripRecorder: NSObject, @preconcurrency CLLocationManagerDelegate {
     private var status = ""
     private var foreground = true
     private var lastUpdate = Date.distantPast
+    private var lastFix: Date?
     override init() {
         super.init()
         gps.delegate = self
@@ -194,6 +240,7 @@ final class TripRecorder: NSObject, @preconcurrency CLLocationManagerDelegate {
             drive = TrackFilter.Drive()
             mode = msg["action"]!
             started = Date()
+            lastFix = nil
             count = 0
             distance = 0
             filter = TrackFilter()
@@ -228,9 +275,11 @@ final class TripRecorder: NSObject, @preconcurrency CLLocationManagerDelegate {
         guard !mode.isEmpty else { return }
         do {
             for fix in locations where fix.timestamp >= started {
+                guard fix.horizontalAccuracy.isFinite, (0...1000000).contains(fix.horizontalAccuracy) else { continue }
+                lastFix = fix.timestamp
                 switch drive.receive(fix) {
                 case .waiting:
-                    if store.active == nil { status = fix.horizontalAccuracy > 20 ? "Waiting for accurate GPS…" : "Waiting for driving…" }
+                    if store.active == nil { status = fix.horizontalAccuracy > 35 ? "Weak GPS signal" : "Waiting for driving · GPS ±\(Int(fix.horizontalAccuracy)) m" }
                 case .parked:
                     try store.finish()
                     count = 0
@@ -270,7 +319,14 @@ final class TripRecorder: NSObject, @preconcurrency CLLocationManagerDelegate {
     }
     func active(_ value: Bool) {
         foreground = value
-        if value { report(); deliver() }
+        if value {
+            if !mode.isEmpty && Date().timeIntervalSince(lastFix ?? started) > 30 {
+                status = "No recent GPS fix. Reconnecting…"
+                enable()
+            }
+            report()
+            deliver()
+        }
     }
     private func report() {
         guard foreground, !profile.isEmpty else { return }
@@ -297,7 +353,10 @@ final class TripRecorder: NSObject, @preconcurrency CLLocationManagerDelegate {
                 guard let self else { return }
                 let saved = (try? result.get() as? Bool) == true
                 try? self.store.complete(token, saved:saved)
-                if self.profile == id && self.mode.isEmpty && (self.status == "Saving trip…" || self.status.isEmpty || self.status.hasPrefix("Track pending")) {
+                if self.profile == id && !saved {
+                    self.status = "Track pending. Reopen My mileage to retry."
+                    self.report()
+                } else if self.profile == id && self.mode.isEmpty && (self.status == "Saving trip…" || self.status.isEmpty || self.status.hasPrefix("Track pending")) {
                     self.status = saved ? "Trip saved" : "Track pending. Reopen My mileage to retry."
                     self.report()
                 }
