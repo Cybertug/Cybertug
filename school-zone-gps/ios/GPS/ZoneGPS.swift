@@ -1,4 +1,5 @@
 import SwiftUI
+import AVFoundation
 import GoogleSignIn
 import WebKit
 import CoreLocation
@@ -6,15 +7,119 @@ import SafariServices
 
 @main
 struct ZoneGPSApp: App {
-    var body: some Scene { WindowGroup { AgreementGate() } }
+    var body: some Scene { WindowGroup { ZonePilotOpening() } }
 }
 
 
+private struct ZonePilotOpening: View {
+    @Environment(\.accessibilityReduceMotion) private var reduced
+    @State private var finished = false
+    private let url = Bundle.main.url(forResource: UIDevice.current.userInterfaceIdiom == .pad
+                                       ? "IntroPad" : "IntroPhone", withExtension: "mp4")
+
+    var body: some View {
+        ZStack {
+            AgreementGate()
+                .allowsHitTesting(finished)
+                .accessibilityHidden(!finished)
+            if !finished {
+                Group {
+                    if let url, !reduced {
+                        IntroMovie(url: url) { finished = true }
+                            .accessibilityLabel("ZonePilot GPS")
+                            .onTapGesture { finished = true }
+                    } else {
+                        PilotSplash()
+                    }
+                }
+                .ignoresSafeArea()
+                .transition(.opacity)
+                .zIndex(2)
+                .task {
+                    // Also release the UI if decoding stalls or playback is interrupted.
+                    let delay: UInt64 = reduced || url == nil ? 450_000_000 : 3_000_000_000
+                    try? await Task.sleep(nanoseconds: delay)
+                    if !Task.isCancelled { finished = true }
+                }
+            }
+        }
+        .animation(reduced ? nil : .easeOut(duration: 0.18), value: finished)
+    }
+}
+
+private struct IntroMovie: UIViewRepresentable {
+    let url: URL
+    let finish: () -> Void
+
+    final class Screen: UIView {
+        let movie = AVPlayerLayer()
+        let backdrop = CAGradientLayer()
+        let blend = CAGradientLayer()
+        var events: [NSObjectProtocol] = []
+
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            guard bounds.width > 0, bounds.height > 0 else { return }
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            backdrop.frame = bounds
+            let aspect: CGFloat = traitCollection.userInterfaceIdiom == .pad ? 304.0/464 : 160.0/348
+            let available = bounds.height - max(0, safeAreaInsets.bottom - bounds.height * 0.015)
+            let h = min(available, bounds.width / aspect)
+            let w = h * aspect
+            movie.frame = CGRect(x: bounds.midX - w/2, y: (available - h)/2, width: w, height: h)
+            blend.frame = movie.bounds
+            let wide = bounds.width > w + 1
+            blend.startPoint = wide ? CGPoint(x: 0, y: 0.5) : CGPoint(x: 0.5, y: 0)
+            blend.endPoint = wide ? CGPoint(x: 1, y: 0.5) : CGPoint(x: 0.5, y: 1)
+            blend.locations = wide ? [0, 0.12, 0.88, 1] : [0, 0.02, 0.98, 1]
+            CATransaction.commit()
+        }
+
+        func stop() {
+            events.forEach { NotificationCenter.default.removeObserver($0) }
+            events.removeAll()
+            movie.player?.pause()
+            movie.player = nil
+        }
+    }
+
+    func makeUIView(context: Context) -> Screen {
+        let view = Screen()
+        let colors: [Int] = [0x081528, 0x163456, 0x245386, 0x705564, 0xECA338]
+        view.backdrop.colors = colors.map { rgb -> CGColor in
+            let red = CGFloat(rgb >> 16) / 255
+            let green = CGFloat((rgb >> 8) & 255) / 255
+            let blue = CGFloat(rgb & 255) / 255
+            return UIColor(red: red, green: green, blue: blue, alpha: 1).cgColor
+        }
+        view.backdrop.locations = [0, 0.25, 0.55, 0.8, 1]
+        view.layer.addSublayer(view.backdrop)
+        view.blend.colors = [UIColor.clear, .black, .black, .clear].map { $0.cgColor }
+        view.movie.mask = view.blend
+        view.movie.videoGravity = .resizeAspect
+        view.layer.addSublayer(view.movie)
+        let item = AVPlayerItem(url: url)
+        let player = AVPlayer(playerItem: item)
+        player.isMuted = true
+        player.actionAtItemEnd = .pause
+        view.movie.player = player
+        for name in [AVPlayerItem.didPlayToEndTimeNotification, AVPlayerItem.failedToPlayToEndTimeNotification] {
+            view.events.append(NotificationCenter.default.addObserver(forName: name, object: item, queue: .main) { _ in
+                finish()
+            })
+        }
+        player.play()
+        return view
+    }
+
+    func updateUIView(_ view: Screen, context: Context) {}
+    static func dismantleUIView(_ view: Screen, coordinator: ()) { view.stop() }
+}
+
 struct PilotSplash: View {
-    let openingMap: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var drawn = false
-    @State private var slow = false
     private let gold = Color(red: 1, green: 0.83, blue: 0.23)
 
     var body: some View {
@@ -60,11 +165,6 @@ struct PilotSplash: View {
                     Spacer()
                     if compact && frame.size.height < 380 {
                         EmptyView()
-                    } else if slow && openingMap {
-                        HStack(spacing: 9) {
-                            ProgressView().tint(.white)
-                            Text("Opening map…")
-                        }
                     } else {
                         Text("Tallor Technologies").tracking(0.7)
                     }
@@ -77,11 +177,6 @@ struct PilotSplash: View {
         .ignoresSafeArea()
         .onAppear {
             if !reduceMotion { withAnimation(.easeOut(duration: 0.72)) { drawn = true } }
-        }
-        .task {
-            guard openingMap else { return }
-            try? await Task.sleep(nanoseconds: 2_000_000_000)
-            if !Task.isCancelled { slow = true }
         }
     }
 }
@@ -98,7 +193,10 @@ struct Dashboard: View {
             ZStack {
                 WebMap(model: model).ignoresSafeArea(.container, edges: .vertical)
                 if model.loading {
-                    PilotSplash(openingMap: true).zIndex(1)
+                    ZStack {
+                        Color("LaunchNavy").ignoresSafeArea()
+                        ProgressView("Opening map…").foregroundStyle(.white).tint(.white)
+                    }.zIndex(1)
                         .transition(.opacity)
                 }
                 if let problem = model.problem {
