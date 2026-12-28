@@ -1,5 +1,4 @@
 import SwiftUI
-import AVFoundation
 import GoogleSignIn
 import WebKit
 import CoreLocation
@@ -14,170 +13,119 @@ struct ZoneGPSApp: App {
 private struct ZonePilotOpening: View {
     @Environment(\.accessibilityReduceMotion) private var reduced
     @State private var finished = false
-    private let url = Bundle.main.url(forResource: UIDevice.current.userInterfaceIdiom == .pad
-                                       ? "IntroPad" : "IntroPhone", withExtension: "mp4")
 
     var body: some View {
         ZStack {
-            AgreementGate()
-                .allowsHitTesting(finished)
-                .accessibilityHidden(!finished)
+            AgreementGate().allowsHitTesting(finished).accessibilityHidden(!finished)
             if !finished {
-                Group {
-                    if let url, !reduced {
-                        IntroMovie(url: url) { finished = true }
-                            .accessibilityLabel("ZonePilot GPS")
-                            .onTapGesture { finished = true }
-                    } else {
-                        PilotSplash()
+                PilotSplash(reduced: reduced)
+                    .contentShape(Rectangle())
+                    .onTapGesture { finished = true }
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel("ZonePilot GPS, Tallor Technologies")
+                    .accessibilityAction { finished = true }
+                    .transition(.opacity).zIndex(2)
+                    .task(id: reduced) {
+                        try? await Task.sleep(nanoseconds: reduced ? 450_000_000 : 1_900_000_000)
+                        if !Task.isCancelled { finished = true }
                     }
-                }
-                .ignoresSafeArea()
-                .transition(.opacity)
-                .zIndex(2)
-                .task {
-                    // Also release the UI if decoding stalls or playback is interrupted.
-                    let delay: UInt64 = reduced || url == nil ? 450_000_000 : 3_000_000_000
-                    try? await Task.sleep(nanoseconds: delay)
-                    if !Task.isCancelled { finished = true }
-                }
             }
         }
-        .animation(reduced ? nil : .easeOut(duration: 0.18), value: finished)
+        .animation(reduced ? nil : .easeOut(duration: 0.2), value: finished)
     }
 }
 
-private struct IntroMovie: UIViewRepresentable {
-    let url: URL
-    let finish: () -> Void
-
-    final class Screen: UIView {
-        let movie = AVPlayerLayer()
-        let backdrop = CAGradientLayer()
-        let blend = CAGradientLayer()
-        var events: [NSObjectProtocol] = []
-
-        override func layoutSubviews() {
-            super.layoutSubviews()
-            guard bounds.width > 0, bounds.height > 0 else { return }
-            CATransaction.begin()
-            CATransaction.setDisableActions(true)
-            backdrop.frame = bounds
-            let aspect: CGFloat = traitCollection.userInterfaceIdiom == .pad ? 304.0/464 : 160.0/348
-            let available = bounds.height - max(0, safeAreaInsets.bottom - bounds.height * 0.015)
-            let h = min(available, bounds.width / aspect)
-            let w = h * aspect
-            movie.frame = CGRect(x: bounds.midX - w/2, y: (available - h)/2, width: w, height: h)
-            blend.frame = movie.bounds
-            let wide = bounds.width > w + 1
-            blend.startPoint = wide ? CGPoint(x: 0, y: 0.5) : CGPoint(x: 0.5, y: 0)
-            blend.endPoint = wide ? CGPoint(x: 1, y: 0.5) : CGPoint(x: 0.5, y: 1)
-            blend.locations = wide ? [0, 0.12, 0.88, 1] : [0, 0.02, 0.98, 1]
-            CATransaction.commit()
-        }
-
-        func stop() {
-            events.forEach { NotificationCenter.default.removeObserver($0) }
-            events.removeAll()
-            movie.player?.pause()
-            movie.player = nil
-        }
-    }
-
-    func makeUIView(context: Context) -> Screen {
-        let view = Screen()
-        let colors: [Int] = [0x081528, 0x163456, 0x245386, 0x705564, 0xECA338]
-        view.backdrop.colors = colors.map { rgb -> CGColor in
-            let red = CGFloat(rgb >> 16) / 255
-            let green = CGFloat((rgb >> 8) & 255) / 255
-            let blue = CGFloat(rgb & 255) / 255
-            return UIColor(red: red, green: green, blue: blue, alpha: 1).cgColor
-        }
-        view.backdrop.locations = [0, 0.25, 0.55, 0.8, 1]
-        view.layer.addSublayer(view.backdrop)
-        view.blend.colors = [UIColor.clear, .black, .black, .clear].map { $0.cgColor }
-        view.movie.mask = view.blend
-        view.movie.videoGravity = .resizeAspect
-        view.layer.addSublayer(view.movie)
-        let item = AVPlayerItem(url: url)
-        let player = AVPlayer(playerItem: item)
-        player.isMuted = true
-        player.actionAtItemEnd = .pause
-        view.movie.player = player
-        for name in [AVPlayerItem.didPlayToEndTimeNotification, AVPlayerItem.failedToPlayToEndTimeNotification] {
-            view.events.append(NotificationCenter.default.addObserver(forName: name, object: item, queue: .main) { _ in
-                finish()
-            })
-        }
-        player.play()
-        return view
-    }
-
-    func updateUIView(_ view: Screen, context: Context) {}
-    static func dismantleUIView(_ view: Screen, coordinator: ()) { view.stop() }
-}
-
-struct PilotSplash: View {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var drawn = false
-    private let gold = Color(red: 1, green: 0.83, blue: 0.23)
+private struct PilotMark: View {
+    let size: CGFloat
+    let visible: Bool
+    let reduced: Bool
 
     var body: some View {
-        GeometryReader { frame in
-            let side = min(frame.size.width, frame.size.height)
-            let size = min(124, side * 0.4)
-            let compact = frame.size.height < 460
-            ZStack {
-                Color("LaunchNavy")
-                RadialGradient(colors: [Color(red: 0.10, green: 0.27, blue: 0.35), .clear],
-                               center: UnitPoint(x: 0.5, y: 0.38), startRadius: 0, endRadius: side * 0.84)
-                Canvas { context, bounds in
-                    let center = CGPoint(x: bounds.width * 0.5, y: bounds.height * 0.38)
-                    for i in 1...8 {
-                        let radius = side * (0.23 + CGFloat(i) * 0.105)
-                        let rect = CGRect(x: center.x - radius, y: center.y - radius,
-                                          width: radius * 2, height: radius * 2)
-                        context.stroke(Path(ellipseIn: rect), with: .color(.white.opacity(0.055)), lineWidth: 0.8)
-                    }
-                }.accessibilityHidden(true)
-                VStack(spacing: compact ? 12 : 23) {
-                    Image("ZonePilotLogo", bundle: .main)
-                        .renderingMode(.original)
-                        .resizable().scaledToFit()
-                        .frame(width: size, height: size)
-                        .shadow(color: .black.opacity(0.24), radius: 16, y: 8)
-                        .accessibilityHidden(true)
-                    VStack(spacing: 4) {
-                        Text("ZonePilot").font(.system(size: size * 0.41, weight: .bold, design: .rounded))
-                            .tracking(-1).foregroundStyle(.white)
-                        Text("GPS").font(.system(size: size * 0.16, weight: .bold)).tracking(5)
-                            .padding(.leading, 5).foregroundStyle(gold)
-                    }
-                    ZStack(alignment: .leading) {
-                        Capsule().fill(.white.opacity(0.16))
-                        Capsule().fill(gold).scaleEffect(x: drawn || reduceMotion ? 1 : 0, y: 1, anchor: .leading)
-                    }
-                    .frame(width: size * 1.22, height: 3)
-                    .accessibilityHidden(true)
-                }
-                .offset(y: compact ? -10 : -22)
-                VStack {
-                    Spacer()
-                    if compact && frame.size.height < 380 {
-                        EmptyView()
-                    } else {
-                        Text("Tallor Technologies").tracking(0.7)
-                    }
-                }
-                .font(.footnote.weight(.medium)).foregroundStyle(.white.opacity(0.76))
-                .padding(.bottom, max(22, frame.safeAreaInsets.bottom + 12))
+        let u = size / 660
+        let gold = LinearGradient(colors: [Color(red: 1, green: 0.87, blue: 0.27),
+                                            Color(red: 1, green: 0.69, blue: 0.04)],
+                                  startPoint: .top, endPoint: .bottom)
+        ZStack(alignment: .topLeading) {
+            Path { p in
+                p.move(to: CGPoint(x: 112*u, y: 568*u))
+                p.addCurve(to: CGPoint(x: 490*u, y: 410*u),
+                           control1: CGPoint(x: 200*u, y: 374*u),
+                           control2: CGPoint(x: 490*u, y: 704*u))
             }
-            .accessibilityElement(children: .combine)
+            .trim(from: 0, to: visible ? 1 : 0)
+            .stroke(gold, style: StrokeStyle(lineWidth: 82*u, lineCap: .round))
+            .animation(reduced ? nil : .easeInOut(duration: 0.62), value: visible)
+            Circle().strokeBorder(gold, lineWidth: 60*u)
+                .frame(width: 208*u, height: 208*u).offset(y: 526*u)
+            ZStack {
+                Path { p in
+                    p.move(to: CGPoint(x: 170*u, y: 430*u))
+                    p.addLine(to: CGPoint(x: 40*u, y: 279*u))
+                    p.addCurve(to: CGPoint(x: 170*u, y: 0),
+                               control1: CGPoint(x: -52*u, y: 169*u),
+                               control2: CGPoint(x: 24*u, y: 0))
+                    p.addCurve(to: CGPoint(x: 300*u, y: 279*u),
+                               control1: CGPoint(x: 316*u, y: 0),
+                               control2: CGPoint(x: 392*u, y: 169*u))
+                    p.closeSubpath()
+                }
+                .fill(LinearGradient(colors: [Color(red: 1, green: 0.35, blue: 0.27),
+                                              Color(red: 0.81, green: 0.065, blue: 0.07)],
+                                     startPoint: .top, endPoint: .bottom))
+                Circle().fill(.white).frame(width: 140*u, height: 140*u).offset(y: -45*u)
+            }
+            .frame(width: 340*u, height: 430*u)
+            .shadow(color: .black.opacity(0.23), radius: 16*u, y: 14*u)
+            .opacity(visible ? 1 : 0)
+            .offset(x: 320*u, y: visible ? 0 : -105*u)
+            .animation(reduced ? nil : .spring(response: 0.39, dampingFraction: 0.75).delay(0.50), value: visible)
+        }
+        .frame(width: size, height: 734*u)
+        .shadow(color: .black.opacity(0.18), radius: 23*u, y: 14*u)
+    }
+}
+
+private struct PilotSplash: View {
+    let reduced: Bool
+    @State private var started = false
+
+    var body: some View {
+        GeometryReader { geo in
+            let w = geo.size.width
+            let h = geo.size.height
+            let size = min(300, min(w * 0.49, h * 0.42))
+            let visible = started || reduced
+            ZStack {
+                LinearGradient(stops: [
+                    .init(color: Color("LaunchNavy"), location: 0),
+                    .init(color: Color(red: 0.10, green: 0.25, blue: 0.41), location: 0.32),
+                    .init(color: Color(red: 0.17, green: 0.32, blue: 0.48), location: 0.55),
+                    .init(color: Color(red: 0.43, green: 0.34, blue: 0.40), location: 0.78),
+                    .init(color: Color(red: 0.99, green: 0.68, blue: 0.23), location: 1)
+                ], startPoint: .top, endPoint: .bottom)
+                RadialGradient(colors: [Color(red: 0.12, green: 0.46, blue: 0.81).opacity(0.66), .clear],
+                               center: UnitPoint(x: 0.5, y: 0.42), startRadius: 0, endRadius: size * 1.32)
+                VStack(spacing: size * 0.14) {
+                    PilotMark(size: size, visible: visible, reduced: reduced)
+                    HStack(spacing: size * 0.04) {
+                        Text("ZonePilot").foregroundStyle(.white)
+                        Text("GPS").foregroundStyle(Color(red: 1, green: 0.85, blue: 0.22))
+                    }
+                    .font(.system(size: size * 0.17, weight: .bold, design: .rounded))
+                    .fixedSize()
+                    .shadow(color: .black.opacity(0.18), radius: 3, y: 2)
+                    .opacity(visible ? 1 : 0)
+                    .animation(reduced ? nil : .easeOut(duration: 0.32).delay(0.70), value: visible)
+                }
+                .position(x: w/2, y: h * 0.46)
+                Text("Tallor Technologies")
+                    .font(.system(size: min(18, max(13, size * 0.072)), weight: .semibold))
+                    .foregroundStyle(Color("LaunchNavy"))
+                    .position(x: w/2, y: h - max(geo.safeAreaInsets.bottom + 20, h * 0.065, 35))
+            }
         }
         .ignoresSafeArea()
-        .onAppear {
-            if !reduceMotion { withAnimation(.easeOut(duration: 0.72)) { drawn = true } }
-        }
+        .onAppear { started = true }
     }
 }
 

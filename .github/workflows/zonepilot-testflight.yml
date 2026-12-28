@@ -154,12 +154,10 @@ jobs:
           xcodebuild -quiet -project ZoneGPS.xcodeproj -scheme ZoneGPS -configuration Release -destination 'generic/platform=iOS' -archivePath "$RUNNER_TEMP/GPS.xcarchive" archive DEVELOPMENT_TEAM=SYVX25W6LQ CURRENT_PROJECT_VERSION="$GITHUB_RUN_NUMBER" CODE_SIGNING_ALLOWED=NO
           app="$RUNNER_TEMP/GPS.xcarchive/Products/Applications/ZoneGPS.app"
           test "$(plutil -extract CFBundleIdentifier raw "$app/Info.plist")" = com.cybertug.schoolzonegps
-          for clip in IntroPhone IntroPad; do
-            test -s "$app/$clip.mp4"
-            cmp "GPS/$clip.mp4" "$app/$clip.mp4"
-          done
+          test ! -e "$app/IntroPhone.mp4"
+          test ! -e "$app/IntroPad.mp4"
           test "$(plutil -extract UILaunchScreen.UIImageName raw "$app/Info.plist")" = ZonePilotLogo
-          grep -Fq 'Image("ZonePilotLogo", bundle: .main)' GPS/ZoneGPS.swift
+          grep -Fq 'private struct PilotMark: View' GPS/ZoneGPS.swift
           test "$(plutil -extract UILaunchScreen.UIColorName raw "$app/Info.plist")" = LaunchNavy
           xcrun assetutil --info "$app/Assets.car" > "$RUNNER_TEMP/assets.json"
           grep -q 'LaunchNavy' "$RUNNER_TEMP/assets.json"
