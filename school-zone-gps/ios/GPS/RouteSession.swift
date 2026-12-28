@@ -37,7 +37,15 @@ final class RouteSession: NSObject, @preconcurrency CLLocationManagerDelegate {
         location.distanceFilter = kCLDistanceFilterNone
         location.pausesLocationUpdatesAutomatically = false
         location.showsBackgroundLocationIndicator = true
-        for old in Activity<RouteAttributes>.activities {
+    }
+
+    var sessionID: String? { card?.attributes.sessionID }
+
+    static func clearOrphans(including current: Activity<RouteAttributes>? = nil) {
+        // Snapshot before scheduling so a newly started route is never ended.
+        var pending = Activity<RouteAttributes>.activities
+        if let current, !pending.contains(where: { $0.id == current.id }) { pending.append(current) }
+        for old in pending {
             Task { await old.end(nil, dismissalPolicy: .immediate) }
         }
     }
@@ -89,10 +97,8 @@ final class RouteSession: NSObject, @preconcurrency CLLocationManagerDelegate {
         timeout?.invalidate()
         timeout = nil
         guide = nil
-        if let activity = card {
-            card = nil
-            Task { await activity.end(nil, dismissalPolicy: .immediate) }
-        }
+        Self.clearOrphans(including: card)
+        card = nil
     }
 
     func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
