@@ -39,9 +39,9 @@ jobs:
           for attempt in range(18):
               latest=get('builds?filter%5Bapp%5D=6852443218&sort=-uploadedDate&limit=1')[0]
               print("Latest build", latest['attributes']['version'],latest['attributes']['processingState'],flush=True)
-              if int(latest['attributes']['version']) >= 28 and latest['attributes']['processingState']=='VALID': break
+              if int(latest['attributes']['version']) >= 29 and latest['attributes']['processingState']=='VALID': break
               time.sleep(20)
-          assert int(latest['attributes']['version']) >= 28, "Waiting for build 28"
+          assert int(latest['attributes']['version']) >= 29, "Waiting for build 29"
           print('Latest ZonePilot build',latest['attributes']['version'],latest['attributes']['processingState'])
           for group_attempt in range(10):
               builds=get('betaGroups/45ccaa39-c1f1-42e5-8014-9bd16eade3f4/builds?limit=100')
