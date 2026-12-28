@@ -140,6 +140,11 @@ struct Dashboard: View {
         VStack(spacing: 0) {
             ZStack {
                 WebMap(model: model).ignoresSafeArea(.container, edges: .vertical)
+                    .accessibilityHidden(model.mapSheet != nil)
+                if let sheet = model.mapSheet {
+                    MapOptionsSheet(model:model,sheet:sheet)
+                        .transition(.opacity).zIndex(2)
+                }
                 if model.loading {
                     ZStack {
                         Color("LaunchNavy").ignoresSafeArea()
@@ -160,6 +165,7 @@ struct Dashboard: View {
             }
         }
         .animation(reduceMotion ? nil : .easeOut(duration: 0.24), value: model.loading)
+        .animation(reduceMotion ? nil : .easeOut(duration:0.18),value:model.mapSheet)
         .onOpenURL { url in
             if Navigator.googleEnabled { _ = GIDSignIn.sharedInstance.handle(url) }
         }
@@ -181,6 +187,9 @@ struct WebMap: UIViewRepresentable {
 final class Navigator: NSObject, ObservableObject, WKNavigationDelegate, WKUIDelegate, @preconcurrency CLLocationManagerDelegate {
     static let home = URL(string: "https://school-zone-gps.luciano-barrios.workers.dev/")!
     @Published var info = false
+    @Published var mapSheet: MapSheet?
+    @Published var appearanceChoice = "system"
+    @Published var routeFlags: [String:Bool] = [:]
     @Published var screen = "settings"
     @Published var label = ""
     @Published var profileID = "guest"
@@ -206,7 +215,7 @@ final class Navigator: NSObject, ObservableObject, WKNavigationDelegate, WKUIDel
             (live as? RouteSession)?.begin(value)
         }
     }
-    var authBusy = false
+    @Published var authBusy = false
     private var active = true
     private var monitor: Timer?
     private var attempt = 0
@@ -215,6 +224,35 @@ final class Navigator: NSObject, ObservableObject, WKNavigationDelegate, WKUIDel
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .default()
         let bridge = """
+        const routeFields = ['avoid','avoidFreeways','avoidTolls','restricted'];
+        const routeState = () => {
+          const state = {panel:'options',appearance:document.getElementById('appearance').value};
+          for (const id of routeFields) state[id] = document.getElementById(id).checked;
+          return state;
+        };
+        window.zpSetOption = (id, value) => {
+          const control = document.getElementById(id);
+          if (!control || document.body.classList.contains('navMode')) return false;
+          if (id === 'appearance' && ['system','dark','light'].includes(value)) control.value = value;
+          else if (routeFields.includes(id) && typeof value === 'boolean') control.checked = value;
+          else return false;
+          control.dispatchEvent(new Event('change',{bubbles:true}));
+          return id === 'appearance' ? control.value === value : control.checked === value;
+        };
+        document.addEventListener('click', event => {
+          if (!event.target.closest?.('#settings') || !document.body.classList.contains('appReady') || document.body.classList.contains('navMode')) return;
+          const state = routeState();
+          document.activeElement?.blur();
+          document.getElementById('ds').style.display='none';
+          window.webkit.messageHandlers.mapMenu.postMessage(state);
+          event.stopImmediatePropagation();
+          event.preventDefault();
+        },true);
+        window.addEventListener('load', () => {
+          const style = document.createElement('style');
+          style.textContent = 'body .top #myTrips.signedIn:after{background:#ffd438;color:#202124;width:32px;height:32px;font-size:13px;font-weight:500}body .top #myTrips{min-width:36px}';
+          document.head.append(style);
+        });
         window.zonePilotScreens = true;
         window.zonePilotGoogle = \(Self.googleEnabled);
         const syncTheme = () => window.webkit.messageHandlers.mapMenu.postMessage(document.documentElement.dataset.theme==='dark'?'darkUI':'lightUI');
@@ -397,6 +435,13 @@ final class WeakHandler: NSObject, WKScriptMessageHandler {
             return
         }
         if message.name == "mapMenu" {
+            if let options = message.body as? [String:Any], options["panel"] as? String == "options",
+               let model, !model.following, !model.info {
+                model.appearanceChoice = options["appearance"] as? String ?? "system"
+                model.routeFlags = options.compactMapValues { $0 as? Bool }
+                model.mapSheet = .routes
+                return
+            }
             switch message.body as? String {
             case "googleSignIn", "googleSignOut", "googleRestore":
                 if let command = message.body as? String { model?.accountAction(command) }
@@ -537,36 +582,52 @@ struct PilotFlow: View {
         secondary("Not now") { close() }
     }
 
+    func settingsRow(_ icon:String, _ title:String, value:String? = nil, detail:String? = nil, arrow:Bool = true, destructive:Bool = false) -> some View {
+        HStack(spacing:18) {
+            Image(systemName:icon).font(.system(size:19)).frame(width:24)
+                .foregroundColor(destructive ? danger : Color.secondary).accessibilityHidden(true)
+            VStack(alignment:.leading,spacing:2) {
+                Text(title).font(.system(size:16)).fixedSize(horizontal:false,vertical:true)
+                if let detail { Text(detail).font(.system(size:13)).foregroundStyle(.secondary) }
+            }
+            Spacer(minLength:0)
+            if let value { Text(value).font(.system(size:15)).foregroundStyle(.secondary).multilineTextAlignment(.trailing) }
+            if arrow { Image(systemName:"chevron.right").font(.system(size:12)).foregroundStyle(.secondary) }
+        }.foregroundColor(destructive ? danger : Color.primary).frame(minHeight:47).contentShape(Rectangle())
+    }
+    var sectionRule: some View { Divider().padding(.horizontal,-20).padding(.vertical,6) }
     @ViewBuilder var settings: some View {
-        heading("Settings")
-        Text("Account").font(.footnote.bold()).foregroundStyle(.secondary)
         VStack(spacing:0) {
-            row(model.profileID == "guest" ? "Profile" : "Signed in as",value:model.label.isEmpty ? "Guest on this device" : model.label)
-            Button(model.profileID == "guest" ? "Sign in" : "Sign out") {
-                if model.profileID == "guest" { model.screen = "login" }
-                else { model.accountAction("googleSignOut") }
-            }.foregroundColor(accent).frame(maxWidth:.infinity,minHeight:50,alignment:.leading).disabled(model.recording || model.authBusy)
-            Divider()
-        }
-        Text("Privacy").font(.footnote.bold()).foregroundStyle(.secondary)
-        VStack(spacing:0) {
-            NavigationLink { DocumentReader(title:"Privacy Policy",text:GPSDocuments.privacy) } label: { row("Privacy Policy") }
-            NavigationLink { DocumentReader(title:"Terms of Use",text:GPSDocuments.terms) } label: { row("Terms of Use") }
-            Button(action:access) { row("Location access") }
-            Button { eraseID = model.profileID; model.screen = "erase" } label: { row("Delete account and data").foregroundColor(danger) }.disabled(model.authBusy)
-        }.buttonStyle(.plain)
-        Text("Help").font(.footnote.bold()).foregroundStyle(.secondary)
-        VStack(spacing:0) {
-            Button { model.screen = "help" } label: { row("Help and contact") }
-            Button { model.screen = "credits" } label: { row("Map data and credits") }
-            row("Version",value:(Bundle.main.object(forInfoDictionaryKey:"CFBundleShortVersionString") as? String ?? "1.0.0") + " (" + (Bundle.main.object(forInfoDictionaryKey:"CFBundleVersion") as? String ?? "—") + ")")
-            NavigationLink { List { ReceiptControls(receipt:receipt,reset:reset,model:model) }.navigationTitle("Agreement") } label: { row("Signed agreement") }.disabled(model.recording)
-            Button { reload = true } label: { row("Reload map") }.disabled(model.recording || model.following)
+            heading("Settings")
+            let guest = model.profileID == "guest"
+            settingsRow("person.crop.circle",guest ? "Guest on this device" : model.label,detail:guest ? "Not signed in" : "Signed in",arrow:false)
+            Button {
+                if guest { model.screen = "login" } else { model.accountAction("googleSignOut") }
+            } label: { settingsRow(guest ? "rectangle.portrait.and.arrow.right" : "rectangle.portrait.and.arrow.forward",guest ? "Sign in" : "Sign out",arrow:false) }
+            .disabled(model.recording || model.authBusy)
+            sectionRule
+            Button {
+                model.mapSheet = .appearance
+                close()
+            } label: {
+                settingsRow("moon.stars","Appearance",value:model.appearanceChoice == "system" ? "Same as \(device)" : model.appearanceChoice.capitalized)
+            }
+            Button(action:access) { settingsRow("mappin.and.ellipse","Location access") }
+            sectionRule
+            NavigationLink { DocumentReader(title:"Privacy Policy",text:GPSDocuments.privacy) } label: { settingsRow("shield","Privacy Policy") }
+            NavigationLink { DocumentReader(title:"Terms of Use",text:GPSDocuments.terms) } label: { settingsRow("doc.text","Terms of Use") }
+            NavigationLink { List { ReceiptControls(receipt:receipt,reset:reset,model:model) }.navigationTitle("Agreement") } label: { settingsRow("doc.badge.ellipsis","Signed agreement") }.disabled(model.recording)
+            Button { eraseID = model.profileID; model.screen = "erase" } label: { settingsRow("trash","Delete account and data",arrow:false,destructive:true) }.disabled(model.authBusy)
+            sectionRule
+            Button { model.screen = "help" } label: { settingsRow("questionmark.circle","Help and contact") }
+            Button { model.screen = "credits" } label: { settingsRow("map","Map data and credits") }
+            Button { reload = true } label: { settingsRow("arrow.triangle.2.circlepath","Reload map",arrow:false) }.disabled(model.recording || model.following)
                 .alert("Reload map and clear the current search?",isPresented:$reload) {
                     Button("Cancel",role:.cancel) {}
                     Button("Reload") { close(); model.open() }
                 }
-        }.buttonStyle(.plain)
+            settingsRow("info.circle","Version",value:(Bundle.main.object(forInfoDictionaryKey:"CFBundleShortVersionString") as? String ?? "1.0.0") + " (" + (Bundle.main.object(forInfoDictionaryKey:"CFBundleVersion") as? String ?? "—") + ")",arrow:false)
+        }.buttonStyle(.plain).padding(.horizontal,-4).padding(.top,-18)
         if model.recording { Text("Turn off Record trips before switching profiles, deleting data or reloading.").font(.footnote) }
     }
     @ViewBuilder var deletion: some View {
@@ -634,5 +695,124 @@ struct PilotFlow: View {
         Link("Google Privacy Policy",destination:URL(string:"https://policies.google.com/privacy")!).foregroundColor(accent)
         Link("OpenStreetMap copyright",destination:URL(string:"https://www.openstreetmap.org/copyright")!).foregroundColor(accent)
         Text("School circles are not property lines or legal boundaries.").font(.footnote).foregroundStyle(.secondary)
+    }
+}
+
+enum MapSheet { case routes, appearance }
+
+private struct MapOptionsSheet: View {
+    @ObservedObject var model: Navigator
+    let sheet: MapSheet
+    @Environment(\.colorScheme) var scheme
+    @Environment(\.accessibilityReduceMotion) var reduceMotion
+    @State private var writeError = false
+    @State private var writing = false
+    @State private var drag: CGFloat = 0
+    var dark: Bool { model.night ?? (scheme == .dark) }
+    var paper: Color { dark ? Color(red:0.106,green:0.114,blue:0.122) : .white }
+    var ink: Color { Color(white:dark ? 0.92 : 0.13) }
+    var muted: Color { dark ? Color(red:0.65,green:0.67,blue:0.70) : Color(red:0.37,green:0.39,blue:0.41) }
+    var rail: Color { dark ? Color(white:0.31) : Color(red:0.79,green:0.81,blue:0.83) }
+    var device: String { UIDevice.current.userInterfaceIdiom == .pad ? "iPad" : "iPhone" }
+    var rule: some View { Rectangle().fill(muted.opacity(0.24)).frame(height:1).padding(.horizontal,-20) }
+    func dismiss() { model.mapSheet = nil }
+    func apply(_ id: String, _ value: Any) {
+        guard !writing else { return }
+        writing = true
+        model.web.callAsyncJavaScript("return window.zpSetOption(id,value)",arguments:["id":id,"value":value],in:nil,in:.page) { result in
+            writing = false
+            guard (try? result.get() as? Bool) == true else { writeError = true; return }
+            if let flag = value as? Bool { model.routeFlags[id] = flag }
+            if let name = value as? String { model.appearanceChoice = name }
+        }
+    }
+    func item(_ symbol:String, _ title:String, _ detail:String = "") -> some View {
+        HStack(spacing:18) {
+            Image(systemName:symbol).font(.system(size:19)).frame(width:24).foregroundColor(muted).accessibilityHidden(true)
+            VStack(alignment:.leading,spacing:2) {
+                Text(title).font(.system(size:16))
+                if !detail.isEmpty { Text(detail).font(.system(size:13)).foregroundColor(muted).fixedSize(horizontal:false,vertical:true) }
+            }
+            Spacer(minLength:0)
+        }
+    }
+    func option(_ id:String, _ icon:String, _ title:String, _ note:String) -> some View {
+        Toggle(isOn:Binding(get:{model.routeFlags[id] == true},set:{apply(id,$0)})) {
+            item(icon,title,note)
+        }.toggleStyle(PilotSwitch(rail:rail)).frame(minHeight:60)
+    }
+    func radio(_ id:String, _ icon:String, _ name:String, _ note:String = "") -> some View {
+        let picked = model.appearanceChoice == id
+        return Button { apply("appearance",id) } label: {
+            HStack {
+                item(icon,name,note)
+                Image(systemName:picked ? "largecircle.fill.circle" : "circle").font(.system(size:20))
+                    .foregroundColor(picked ? (dark ? pilotGold : Color(red:0.04,green:0.30,blue:0.56)) : muted)
+            }.frame(minHeight:58).contentShape(Rectangle())
+        }.accessibilityAddTraits(picked ? .isSelected : [])
+    }
+    var content: some View {
+        VStack(spacing:0) {
+            VStack(spacing:0) {
+                Capsule().fill(rail).frame(width:32,height:4).padding(.top,8)
+                HStack {
+                    Text(sheet == .routes ? "Route options" : "Appearance").font(.system(size:20,weight:.semibold)).accessibilityAddTraits(.isHeader)
+                    Spacer()
+                    Button(action:dismiss) { Image(systemName:"xmark").font(.system(size:17)).foregroundColor(muted).frame(width:44,height:44).contentShape(Rectangle()) }.accessibilityLabel("Close").padding(.trailing,-12)
+                }.frame(minHeight:52)
+            }.contentShape(Rectangle()).simultaneousGesture(DragGesture(minimumDistance:12).onChanged { if !reduceMotion { drag = max(0,$0.translation.height) } }.onEnded {
+                if $0.translation.height > 60 { dismiss() }
+                drag = 0
+            })
+            if sheet == .routes {
+                option("avoid","graduationcap","Avoid schools","1,000 ft around mapped points")
+                option("avoidFreeways","road.lanes","Avoid freeways","When another route is possible")
+                option("avoidTolls","dollarsign.circle","Avoid tolls","When another route is possible")
+                rule.padding(.vertical,6)
+                option("restricted","bell","Other locations","Alerts only, the route does not change")
+                rule.padding(.vertical,6)
+                Button {
+                    dismiss()
+                    model.present("settings")
+                } label: {
+                    HStack { item("gearshape","Settings"); Image(systemName:"chevron.right").font(.footnote).foregroundColor(muted) }
+                        .frame(minHeight:48).contentShape(Rectangle())
+                }
+                Text("Florida only. Circles use mapped school points, not property lines, and may miss locations. Routes do not establish legal clearance.\nData: NCES public 2025–26, private 2023–24.")
+                    .font(.system(size:12)).lineSpacing(2).foregroundColor(muted).frame(maxWidth:.infinity,alignment:.leading).fixedSize(horizontal:false,vertical:true).padding(.top,8)
+            } else {
+                radio("system",device == "iPad" ? "ipad" : "iphone","Same as \(device)","Follows your \(device) setting")
+                radio("light","sun.max","Light")
+                radio("dark","moon","Dark")
+            }
+        }.disabled(writing).buttonStyle(.plain).foregroundColor(ink).padding(.horizontal,20).padding(.bottom,10)
+    }
+    var body: some View {
+        ZStack(alignment:.bottom) {
+            Color.black.opacity(dark ? 0.50 : 0.23).ignoresSafeArea().onTapGesture { dismiss() }.accessibilityHidden(true)
+            ViewThatFits(in:.vertical) {
+                content.fixedSize(horizontal:false,vertical:true)
+                ScrollView { content }
+            }.frame(maxWidth:560)
+             .background(paper).clipShape(RoundedRectangle(cornerRadius:16,style:.continuous))
+             .background(alignment:.bottom) { Rectangle().fill(paper).frame(height:18).background(paper,ignoresSafeAreaEdges:.bottom) }
+             .offset(y:drag)
+        }.accessibilityAction(.escape) { dismiss() }
+        .alert("Option could not be changed",isPresented:$writeError) { Button("OK") {} }
+        message: { Text("Close this panel and try again after the map loads.") }
+    }
+}
+private struct PilotSwitch: ToggleStyle {
+    let rail: Color
+    func makeBody(configuration: Configuration) -> some View {
+        Button { configuration.isOn.toggle() } label: {
+            HStack(spacing:12) {
+                configuration.label
+                Capsule().fill(configuration.isOn ? pilotGold : rail).frame(width:48,height:28)
+                    .overlay(alignment:configuration.isOn ? .trailing : .leading) {
+                        Circle().fill(configuration.isOn ? Color(white:0.13) : .white).frame(width:22,height:22).padding(3)
+                    }
+            }.frame(minHeight:56).contentShape(Rectangle())
+        }.accessibilityRepresentation { Toggle(isOn:configuration.$isOn) { configuration.label }.toggleStyle(.switch) }
     }
 }
