@@ -46,6 +46,43 @@ jobs:
           sed -n '/^struct TrackFilter {/,/^}/p' GPS/TripRecorder.swift >> "$RUNNER_TEMP/test.swift"
           sed -n '/^struct TripStore {/,/^}/p' GPS/TripRecorder.swift >> "$RUNNER_TEMP/test.swift"
           cat >> "$RUNNER_TEMP/test.swift" <<'SWIFT'
+          var drive = TrackFilter.Drive()
+          var departures = 0, parked = 0, kept = 0
+          var driven = 0.0
+          var mileage = TrackFilter()
+          func driveFix(_ t: Int, _ x: Int, _ speed: Double, _ accuracy: Double = 5) {
+              let fix = CLLocation(coordinate: .init(latitude:0, longitude:Double(x)/111319.49), altitude:0, horizontalAccuracy:accuracy, verticalAccuracy:5, course:0, speed:speed, timestamp:Date(timeIntervalSince1970:Double(t)))
+              switch drive.receive(fix) {
+              case .waiting: break
+              case .parked: parked += 1; mileage = TrackFilter()
+              case .points(let points):
+                  if points.count > 1 { departures += 1 }
+                  for p in points {
+                      kept += 1
+                      driven += mileage.sampleRow(p)?[5] ?? 0
+                  }
+              }
+          }
+          for t in 0...3600 { driveFix(t, t % 9, 0) }
+          for t in 3601...3650 { driveFix(t, t % 12, 8) }
+          for t in 3651...3700 { driveFix(t, t % 120, 10, 65) }
+          for t in 3701...3900 { driveFix(t, t-3701, 1.4) }
+          driveFix(3901, 300, 15)
+          driveFix(3902, 200, 0)
+          precondition(departures == 0 && kept == 0)
+          driveFix(4000,0,0)
+          for i in 1...9 { driveFix(4000+i, i*5, 5) }
+          precondition(departures == 0)
+          for i in 10...120 { driveFix(4000+i, i*5, 5) }
+          precondition(departures == 1 && kept == 121)
+          for i in 1...60 { driveFix(4120+i,600,0) }
+          for i in 1...120 { driveFix(4180+i,600-i*5,5) }
+          precondition(departures == 1 && parked == 0 && abs(driven-1200) < 5)
+          for i in 1...240 { driveFix(4300+i,0,0) }
+          precondition(parked == 1 && departures == 1)
+          for i in 1...20 { driveFix(4540+i,5*i,5) }
+          precondition(departures == 2 && abs(driven-1300) < 5)
+          print("Drive tests passed: drift, walking, poor fixes, round trip, traffic stop and second departure")
           var f = TrackFilter()
           var samples = [[Double]]()
           func sample(_ time: Int, _ x: Int, _ accuracy: Double = 5, _ speed: Double = 1.4) -> Double {

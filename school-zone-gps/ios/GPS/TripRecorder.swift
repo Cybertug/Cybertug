@@ -3,6 +3,69 @@ import WebKit
 import CoreLocation
 
 struct TrackFilter {
+    // One switch arms detection. A journal is created only after a verified departure.
+    struct Drive {
+        enum Event { case waiting, points([CLLocation]), parked }
+        private var buffer: [CLLocation] = []
+        private var latest: Date?
+        private var moving: CLLocation?
+        private var driving = false
+        private var fast: [CLLocation] = []
+
+        mutating func receive(_ f: CLLocation) -> Event {
+            let t = f.timestamp
+            guard t.timeIntervalSince1970.isFinite, CLLocationCoordinate2DIsValid(f.coordinate),
+                  f.horizontalAccuracy.isFinite, f.horizontalAccuracy >= 0,
+                  latest.map({ t > $0 }) ?? true else { return .waiting }
+            let gap = latest.map { t.timeIntervalSince($0) } ?? 0
+            latest = t
+            let accurate = f.horizontalAccuracy <= 20
+            if driving, let last = moving {
+                // Require a sustained stop, not just a red light. A signal gap alone isn't a stop.
+                if accurate && f.speed >= 0 && f.speed < 1.2 &&
+                   t.timeIntervalSince(last.timestamp) >= 180 && f.distance(from: last) <= 40 {
+                    self = Drive()
+                    buffer = [f]
+                    latest = t
+                    return .parked
+                }
+                if accurate && (f.speed >= 1.2 || f.distance(from: last) > 40) { moving = f }
+                return .points([f])
+            }
+            if gap > 10 { buffer.removeAll(); fast.removeAll() }
+            if accurate && f.speed >= 0 && f.speed < 0.7 {
+                buffer = [f]
+                fast.removeAll()
+                return .waiting
+            }
+            buffer.append(f)
+            buffer.removeAll { t.timeIntervalSince($0.timestamp) > 35 }
+            fast.removeAll { t.timeIntervalSince($0.timestamp) > 12 }
+            guard accurate else { return .waiting }
+            if f.speed >= 0 && f.speed < 2 { fast.removeAll() }
+            guard (3.6...65).contains(f.speed), f.speedAccuracy < 2.5 else { return .waiting }
+            if let prev = fast.last {
+                let dt = t.timeIntervalSince(prev.timestamp)
+                if dt > 5 || f.distance(from: prev) > dt * 65 { fast.removeAll() }
+            }
+            fast.append(f)
+            guard fast.count >= 3, let first = fast.first,
+                  t.timeIntervalSince(first.timestamp) >= 4,
+                  f.distance(from: first) >= 14,
+                  let origin = buffer.firstIndex(where: { $0.horizontalAccuracy <= 20 }) else { return .waiting }
+            let start = buffer[origin]
+            let displacement = f.distance(from: start)
+            guard displacement >= max(50, 1.5 * (start.horizontalAccuracy + f.horizontalAccuracy)),
+                  displacement <= t.timeIntervalSince(start.timestamp) * 65 else { return .waiting }
+            driving = true
+            moving = f
+            let points = Array(buffer[origin...])
+            buffer.removeAll()
+            fast.removeAll()
+            return .points(points)
+        }
+    }
+
     private var anchor: CLLocation?
     private var seen: Date?
     // Preserve every valid fix. Only the distance and its start time depend on motion filtering.
@@ -23,6 +86,7 @@ struct TrackFilter {
         let seconds = fix.timestamp.timeIntervalSince(a.timestamp)
         let meters = fix.distance(from: a)
         let uncertainty = (fix.horizontalAccuracy + a.horizontalAccuracy) * 0.5
+        if fix.speed >= 0 && fix.speed < 0.5 && meters < 25 { return nil }
         let threshold = fix.speed >= 0.5 ? max(4, uncertainty * 0.8) : max(9, uncertainty * 1.6)
         guard meters >= threshold, meters <= seconds * 65 else { return nil }
         anchor = fix
@@ -102,6 +166,7 @@ final class TripRecorder: NSObject, @preconcurrency CLLocationManagerDelegate {
     weak var owner: Navigator?
     private let gps = CLLocationManager()
     private var filter = TrackFilter()
+    private var drive = TrackFilter.Drive()
     private var store = TripStore(folder: FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("TripQueue", isDirectory: true))
     private var profile = ""
     private var mode = ""
@@ -116,7 +181,7 @@ final class TripRecorder: NSObject, @preconcurrency CLLocationManagerDelegate {
         gps.delegate = self
         gps.desiredAccuracy = kCLLocationAccuracyBestForNavigation
         gps.distanceFilter = kCLDistanceFilterNone
-        gps.activityType = .otherNavigation
+        gps.activityType = .automotiveNavigation
         gps.pausesLocationUpdatesAutomatically = false
         gps.showsBackgroundLocationIndicator = true
     }
@@ -125,9 +190,8 @@ final class TripRecorder: NSObject, @preconcurrency CLLocationManagerDelegate {
         if id != profile { stop(); profile = id; status = "" }
         switch msg["action"] {
         case "manual", "navigation":
-            guard store.active == nil else { report(); return }
-            do { try store.start(profile:id) }
-            catch { status = TripStore.failure(error); report(); return }
+            guard mode.isEmpty else { report(); deliver(); return }
+            drive = TrackFilter.Drive()
             mode = msg["action"]!
             started = Date()
             count = 0
@@ -145,7 +209,7 @@ final class TripRecorder: NSObject, @preconcurrency CLLocationManagerDelegate {
         deliver()
     }
     private func enable() {
-        guard store.active != nil else { return }
+        guard !mode.isEmpty else { return }
         guard gps.authorizationStatus == .authorizedAlways || gps.authorizationStatus == .authorizedWhenInUse,
               gps.accuracyAuthorization == .fullAccuracy else {
             stop("Enable Precise Location while using ZonePilot in Settings."); return
@@ -161,36 +225,46 @@ final class TripRecorder: NSObject, @preconcurrency CLLocationManagerDelegate {
         else { status = "Waiting for GPS…"; report() }
     }
     func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
-        guard store.active != nil else { return }
+        guard !mode.isEmpty else { return }
         do {
-            var bytes = Data()
-            var delta = 0.0
-            var accepted = 0
             for fix in locations where fix.timestamp >= started {
-                status = (0...35).contains(fix.horizontalAccuracy) ? "GPS ±\(Int(max(0,fix.horizontalAccuracy))) m" : "Weak GPS signal"
-                guard let row = filter.sampleRow(fix) else { continue }
-                accepted += 1
-                bytes.append(try JSONEncoder().encode(row))
-                bytes.append(10)
-                delta += row[5]
-            }
-            if !bytes.isEmpty {
-                try store.append(bytes)
-                count += accepted
-                distance += delta
+                switch drive.receive(fix) {
+                case .waiting:
+                    if store.active == nil { status = fix.horizontalAccuracy > 20 ? "Waiting for accurate GPS…" : "Waiting for driving…" }
+                case .parked:
+                    try store.finish()
+                    count = 0
+                    distance = 0
+                    filter = TrackFilter()
+                    status = "Waiting for driving…"
+                    deliver()
+                case .points(let points):
+                    if store.active == nil { try store.start(profile:profile) }
+                    var bytes = Data()
+                    for point in points {
+                        guard let row = filter.sampleRow(point) else { continue }
+                        bytes.append(try JSONEncoder().encode(row))
+                        bytes.append(10)
+                        count += 1
+                        distance += row[5]
+                    }
+                    if !bytes.isEmpty { try store.append(bytes) }
+                    status = (0...35).contains(fix.horizontalAccuracy) ? "GPS ±\(Int(fix.horizontalAccuracy)) m" : "Weak GPS signal"
+                }
             }
         } catch { stop(TripStore.failure(error)); return }
         if Date().timeIntervalSince(lastUpdate) >= 2 { report() }
     }
     func stop(_ message: String? = nil) {
-        guard store.active != nil else { return }
+        guard !mode.isEmpty else { return }
         gps.stopUpdatingLocation()
         gps.allowsBackgroundLocationUpdates = false
         var failure = message
         do { try store.finish() } catch { failure = TripStore.failure(error) }
         mode = ""
         owner?.recording = false
-        status = failure ?? (count > 0 ? "Saving trip…" : "No GPS points recorded. Check GPS signal.")
+        drive = TrackFilter.Drive()
+        status = failure ?? (count > 0 ? "Saving trip…" : "No new drive detected.")
         report()
         deliver()
     }
@@ -223,7 +297,7 @@ final class TripRecorder: NSObject, @preconcurrency CLLocationManagerDelegate {
                 guard let self else { return }
                 let saved = (try? result.get() as? Bool) == true
                 try? self.store.complete(token, saved:saved)
-                if self.profile == id && self.store.active == nil && (self.status == "Saving trip…" || self.status.isEmpty || self.status.hasPrefix("Track pending")) {
+                if self.profile == id && self.mode.isEmpty && (self.status == "Saving trip…" || self.status.isEmpty || self.status.hasPrefix("Track pending")) {
                     self.status = saved ? "Trip saved" : "Track pending. Reopen My mileage to retry."
                     self.report()
                 }
