@@ -151,6 +151,9 @@ struct Dashboard: View {
                     VStack(spacing: 16) {
                         Image(systemName: "map").font(.largeTitle)
                         Text(problem).multilineTextAlignment(.center)
+                        if model.recording {
+                            Button("Stop and save trip") { model.recorder.stop() }
+                        }
                         Button("Retry") { model.open() }.buttonStyle(.borderedProminent)
                     }.padding().frame(maxWidth: .infinity, maxHeight: .infinity).background(Color(uiColor: .systemBackground))
                 }
@@ -321,7 +324,7 @@ final class Navigator: NSObject, ObservableObject, WKNavigationDelegate, WKUIDel
         webView.evaluateJavaScript(script, completionHandler: nil)
     }
     func open() {
-        guard !recording else { return }
+        guard !recording || problem != nil else { return }
         attempt += 1
         let ticket = attempt
         setFollowing(false)
@@ -383,7 +386,7 @@ final class Navigator: NSObject, ObservableObject, WKNavigationDelegate, WKUIDel
         }
     }
     private func fail() {
-        recorder.stop()
+        // Map failures must not interrupt the independent location journal.
         setFollowing(false)
         loading = false
         problem = "Map unavailable. Check your connection and retry."
