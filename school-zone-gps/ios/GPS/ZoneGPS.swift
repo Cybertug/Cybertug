@@ -184,6 +184,30 @@ struct WebMap: UIViewRepresentable {
 }
 
 @MainActor
+private final class PilotWebView: WKWebView {
+    override func safeAreaInsetsDidChange() {
+        super.safeAreaInsetsDidChange()
+        syncInsets()
+    }
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        syncInsets()
+    }
+    func syncInsets() {
+        guard let window, url?.host == Navigator.home.host else { return }
+        let status = window.windowScene?.statusBarManager?.statusBarFrame.height ?? 0
+        let portraitPhone = UIDevice.current.userInterfaceIdiom == .phone && window.bounds.height > window.bounds.width
+        let top = max(window.safeAreaInsets.top, safeAreaInsets.top, status)
+        let safeTop = portraitPhone && top < 20 ? 62 : Int(ceil(top))
+        let bottom = Int(ceil(max(window.safeAreaInsets.bottom, safeAreaInsets.bottom)))
+        evaluateJavaScript("""
+            document.documentElement?.style.setProperty('--top','max(env(safe-area-inset-top,0px), \(safeTop)px)');
+            document.documentElement?.style.setProperty('--bottom','max(env(safe-area-inset-bottom,0px), \(bottom)px)');
+            """, completionHandler: nil)
+    }
+}
+
+@MainActor
 final class Navigator: NSObject, ObservableObject, WKNavigationDelegate, WKUIDelegate, @preconcurrency CLLocationManagerDelegate {
     static let home = URL(string: "https://school-zone-gps.luciano-barrios.workers.dev/")!
     @Published var info = false
@@ -318,8 +342,10 @@ final class Navigator: NSObject, ObservableObject, WKNavigationDelegate, WKUIDel
             """
             config.userContentController.addUserScript(WKUserScript(source: tablet, injectionTime: .atDocumentEnd, forMainFrameOnly: true))
         }
-        web = WKWebView(frame: .zero, configuration: config)
+        web = PilotWebView(frame: .zero, configuration: config)
         super.init()
+        NotificationCenter.default.addObserver(self, selector: #selector(exitFromBanner(_:)), name: .zonePilotEndRoute, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(terminateNavigation), name: UIApplication.willTerminateNotification, object: nil)
         recorder.owner = self
         config.userContentController.add(WeakHandler(self), name: "tripGPS")
         compass.delegate = self
@@ -335,9 +361,16 @@ final class Navigator: NSObject, ObservableObject, WKNavigationDelegate, WKUIDel
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-        let insets = webView.window?.safeAreaInsets ?? webView.safeAreaInsets
-        let script = "document.documentElement.style.setProperty('--top','\(Int(insets.top))px');document.documentElement.style.setProperty('--bottom','\(Int(insets.bottom))px')"
-        webView.evaluateJavaScript(script, completionHandler: nil)
+        (webView as? PilotWebView)?.syncInsets()
+    }
+    @objc private func exitFromBanner(_ notification: Notification) {
+        guard #available(iOS 16.2, *), let id = notification.object as? String,
+              (live as? RouteSession)?.sessionID == id else { return }
+        setFollowing(false)
+        web.evaluateJavaScript("document.getElementById('exit')?.click()", completionHandler: nil)
+    }
+    @objc private func terminateNavigation() {
+        setFollowing(false)
     }
     func open() {
         guard !recording || problem != nil else { return }
@@ -377,6 +410,10 @@ final class Navigator: NSObject, ObservableObject, WKNavigationDelegate, WKUIDel
     func setActive(_ value: Bool) {
         active = value
         recorder.active(value)
+        if value {
+            (web as? PilotWebView)?.syncInsets()
+            if !following, #available(iOS 16.2, *) { RouteSession.clearOrphans() }
+        }
         UIApplication.shared.isIdleTimerDisabled = active && following
         if value && following {
             web.evaluateJavaScript("window.zonePilotResume?.()", completionHandler: nil)
@@ -385,7 +422,10 @@ final class Navigator: NSObject, ObservableObject, WKNavigationDelegate, WKUIDel
     func setFollowing(_ value: Bool) {
         if !value {
             TurnSpeaker.shared.configure(false)
-            if #available(iOS 16.2, *) { (live as? RouteSession)?.stop() }
+            if #available(iOS 16.2, *) {
+                if let session = live as? RouteSession { session.stop() }
+                else { RouteSession.clearOrphans() }
+            }
         }
         following = value
         UIApplication.shared.isIdleTimerDisabled = active && following
