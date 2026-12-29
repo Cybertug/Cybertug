@@ -311,10 +311,10 @@ final class Navigator: NSObject, ObservableObject, WKNavigationDelegate, WKUIDel
         #tripViewer#tripViewer{background:var(--paper);color:var(--fg);--accent:var(--ink);--dim:var(--secondary);--edge:var(--line)}
         #tripViewer#tripViewer header button{font-weight:400}
         #tripViewer#tripViewer header b{font-size:16px;font-weight:500}
-        #tripViewer#tripViewer .trackSummary{padding:14px 20px calc(14px + max(var(--bottom,0px),env(safe-area-inset-bottom,0px)));max-height:39%}
+        @media(max-width:599px){#tripViewer#tripViewer .trackSummary{padding:14px 20px calc(14px + max(var(--bottom,0px),env(safe-area-inset-bottom,0px)));max-height:39%}#tripViewer#tripViewer .trackStop{grid-template-columns:24px 74px 1fr}}
         #tripViewer#tripViewer .trackStats{font-weight:400}
         #tripViewer#tripViewer .trackStats strong{font-size:26px;font-weight:400;color:var(--fg)}
-        #tripViewer#tripViewer .trackStop{grid-template-columns:24px 74px 1fr;font-size:15px}
+        #tripViewer#tripViewer .trackStop{font-size:15px}
         `;
         document.head.append(style);
         // Opening the page focuses the page itself, not the close button.
@@ -658,7 +658,7 @@ final class Navigator: NSObject, ObservableObject, WKNavigationDelegate, WKUIDel
          for(const p of path)bounds.extend(p);
          overlays.push(new G.Polyline({map,path,strokeColor:'#126aff',strokeWeight:6}))
          }
-         for(const [p,color] of [[lines[0][0],'#20c572'],[lines.at(-1).at(-1),'#ee433f']])overlays.push(new G.Marker({map,position:p,icon:{path:G.SymbolPath.CIRCLE,fillColor:color,fillOpacity:1,scale:8,strokeColor:'white',strokeWeight:2}}));
+         for(const [p,color] of [[lines[0][0],'#087674'],[lines.at(-1).at(-1),'#2455be']])overlays.push(new G.Marker({map,position:p,icon:{path:G.SymbolPath.CIRCLE,fillColor:color,fillOpacity:1,scale:8,strokeColor:'white',strokeWeight:2}}));
          map.fitBounds(bounds,42);el('footer',atlas).textContent=values.slice(0,3).map(v=>v[1]).join(' · ')
          }).className='map';
          el('small',body).textContent='Full trip · Estimated elevation change. A dash means no data.';
