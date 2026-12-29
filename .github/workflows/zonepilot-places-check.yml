@@ -13,5 +13,5 @@ jobs:
           python3 - <<'PY'
           import re
           for i,l in enumerate(open('page.html')):
-              if re.search(r"\bgm\b|zpLayers|TrafficLayer|setMapTypeId|\bapi=|\bSD\b|sendTrack\(|\bfunction resolve|\bfunction choose|\bfunction pick|window.pilotErase|\bfunction suggest|\bfunction drawFlorida|schoolLayer|\bfunction drawSchools",l) and not re.search('key|token|secret|credential|https:|^#|^\\.',l,re.I): print('UI',i,l[:320].strip())
+              if (495<=i<=509 or 1433<=i<=1476 or 1574<=i<=1614 or 1771<=i<=1785 or 1803<=i<=1809 or 1052<=i<=1068 or 'selected=' in l or 'window.L=' in l or 'zpLayers' in l or 'function resolve' in l) and not re.search('key|token|secret|credential|https:|^#|^\\.',l,re.I): print('UI',i,l[:320].strip())
           PY
