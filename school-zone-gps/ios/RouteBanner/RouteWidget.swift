@@ -60,9 +60,14 @@ struct RouteWidget: Widget {
                     }
                 }
             } compactLeading: {
-                Image(systemName: ctx.isStale ? "location.slash" : ctx.state.symbol).font(.system(size: 19, weight: .bold)).foregroundStyle(.mint)
+                Image(systemName: ctx.isStale ? "location.slash" : ctx.state.symbol).resizable().scaledToFit().frame(width: 25, height: 25).fontWeight(.bold).foregroundStyle(.mint)
             } compactTrailing: {
-                Text(ctx.isStale ? "Open" : ctx.state.distance).font(.system(size: 15, weight: .semibold)).lineLimit(1).monospacedDigit().minimumScaleFactor(0.7)
+                let distance = ctx.isStale ? "Open" : ctx.state.distance
+                ViewThatFits(in: .horizontal) {
+                    Text(distance).font(.system(size: 20, weight: .bold, design: .rounded)).fixedSize()
+                    Text(distance).font(.system(size: 19, weight: .bold)).fontWidth(.condensed).fixedSize()
+                    Text(distance).font(.system(size: 17, weight: .semibold)).minimumScaleFactor(0.65)
+                }.lineLimit(1).monospacedDigit()
             } minimal: {
                 Image(systemName: ctx.isStale ? "location.slash" : ctx.state.symbol).font(.system(size: 19, weight: .bold)).foregroundStyle(.mint)
             }
