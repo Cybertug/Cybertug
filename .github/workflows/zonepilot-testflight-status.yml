@@ -39,7 +39,7 @@ jobs:
           for attempt in range(18):
               matches=get('builds?filter%5Bapp%5D=6852443218&filter%5Bversion%5D=34&sort=-uploadedDate&limit=1')
               if not matches:
-                  print("Build 34 pending", flush=True)
+                  print("Waiting for Apple processing of build 34", flush=True)
                   time.sleep(20)
                   continue
               latest=matches[0]
