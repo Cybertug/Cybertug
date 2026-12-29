@@ -71,7 +71,7 @@ jobs:
           s=textwrap.dedent(pathlib.Path("GPS/ZoneGPS.swift").read_text().split('let trackingUI = #"""')[1].split('"""#')[0])
           pathlib.Path("trail.js").write_text(s)
           def fragment(a,b):return s[s.index(a):s.index(b,s.index(a))]
-          pathlib.Path("period.js").write_text(fragment('const fields=','let profile=').replace("hud.querySelectorAll('output')","[]")+fragment('const dateKey','for(const kind')+fragment('function stats','function refresh')+fragment('function paths','function samples'))
+          pathlib.Path("period.js").write_text(fragment('const fields=','let profile=').replace("hud.querySelectorAll('output')","[]")+fragment('const dateKey','for(const kind')+fragment('function stats','function refresh')+fragment('function paths','function samples')+fragment('function sensors','window.zpTrackImport')+fragment('function driveName','function poster'))
           PY
           node --check trail.js
           cat >> period.js <<'JS'
@@ -84,6 +84,12 @@ jobs:
           if(stats([r],'2026-11-01','2026-12-31').label!=='1 trip · 3.00 mi · 1 h 30 min')throw Error('range');
           if(stats([r],'2026-12-01','2026-12-01').label!=='1 trip · 2.00 mi · 1 h 00 min')throw Error('boundary');
           if(paths([0,1000,60000,61000].map(t=>[t,1,2,5,0,10]),0,70000).length!==2)throw Error('signal gap');
+          const result=sensors([[0,0,0,5,0,0,12,20],[1000,0,0,5,0,0,19,25],[2000,0,0,5,0,0,-1,21],[50000,0,0,5,0,0,-1,81]]);
+          if(result.high!==19||result.up!==5||result.down!==4)throw Error('metrics');
+          const d1=details({start:0,end:914000,parts:{day:3.22*1609.344}});
+          if(d1[1][1]!=='15:14'||d1[2][1]!=='12.7 mph'||d1[3][1]!=='—')throw Error('legacy');
+          const fixes=[[0,0,0,5,0,0]];fixes.zpMetrics=result;
+          if(structuredClone(fixes).zpMetrics.high!==19)throw Error('clone');
           JS
           TZ=America/New_York node period.js
       - name: Check GPS round trip, stationary input and signal loss
