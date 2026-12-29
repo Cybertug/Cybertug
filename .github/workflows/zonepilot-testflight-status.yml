@@ -9,7 +9,7 @@ jobs:
   status:
     if: github.repository == 'Cybertug/Cybertug' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    timeout-minutes: 11
+    timeout-minutes: 36
     steps:
       - name: Check the latest ZonePilot build against the internal tester group
         env:
@@ -29,29 +29,30 @@ jobs:
               return base64.urlsafe_b64encode(data).rstrip(b'=')
           def part(obj):
               return encode(json.dumps(obj,separators=(',',':')).encode())
-          now=int(time.time())
-          payload=part(dict(alg='ES256',kid=os.environ['KEY_ID'],typ='JWT'))+b'.'+part(dict(iss=os.environ['ISSUER'],iat=now,exp=now+300,aud='appstoreconnect-v1'))
-          r,s=utils.decode_dss_signature(key.sign(payload,ec.ECDSA(hashes.SHA256())))
-          token=(payload+b'.'+encode(r.to_bytes(32,'big')+s.to_bytes(32,'big'))).decode()
           def get(path):
+              now=int(time.time())
+              payload=part(dict(alg='ES256',kid=os.environ['KEY_ID'],typ='JWT'))+b'.'+part(dict(iss=os.environ['ISSUER'],iat=now,exp=now+300,aud='appstoreconnect-v1'))
+              r,s=utils.decode_dss_signature(key.sign(payload,ec.ECDSA(hashes.SHA256())))
+              token=(payload+b'.'+encode(r.to_bytes(32,'big')+s.to_bytes(32,'big'))).decode()
               req=urllib.request.Request('https://api.appstoreconnect.apple.com/v1/'+path,headers={'Authorization':'Bearer '+token})
               with urllib.request.urlopen(req,timeout=20) as res: return json.load(res)['data']
           try:
               uploads=get('apps/6852443218/buildUploads?limit=10')
               print('Upload status', [(v['attributes'].get('cfBundleVersion'),v['attributes'].get('state')) for v in uploads if v['attributes'].get('cfBundleVersion')=='34'])
           except Exception as e: print('Upload query',str(e)[:80])
-          for attempt in range(3):
+          for attempt in range(60):
               recent=get('builds?filter%5Bapp%5D=6852443218&sort=-uploadedDate&limit=5')
               print('Recent',[(v['attributes']['version'],v['attributes']['processingState']) for v in recent])
               matches=[v for v in recent if v['attributes']['version']=='34']
               if not matches:
                   print("Waiting for Apple processing of build 34", flush=True)
-                  time.sleep(20)
+                  time.sleep(30)
                   continue
               latest=matches[0]
+              if latest['attributes']['processingState'] in ('FAILED','INVALID'): raise RuntimeError('Apple rejected build 34')
               print("Latest build", latest['attributes']['version'],latest['attributes']['processingState'],flush=True)
               if int(latest['attributes']['version']) >= 34 and latest['attributes']['processingState']=='VALID': break
-              time.sleep(20)
+              time.sleep(30)
           assert matches and latest['attributes']['processingState']=='VALID' and int(latest['attributes']['version']) == 34, "Waiting for build 34"
           print('Latest ZonePilot build',latest['attributes']['version'],latest['attributes']['processingState'])
           for group_attempt in range(10):
