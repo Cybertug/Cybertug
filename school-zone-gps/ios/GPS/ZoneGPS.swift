@@ -304,7 +304,8 @@ final class Navigator: NSObject, ObservableObject, WKNavigationDelegate, WKUIDel
         `;
         document.head.append(style);
         // Opening the page focuses the page itself, not the close button.
-        journal.setAttribute('autofocus','');
+        journal.tabIndex=-1;
+        new MutationObserver(()=>{if(journal.open)requestAnimationFrame(()=>{if(document.activeElement===$('doneTrips'))journal.focus({preventScroll:true})})}).observe(journal,{attributes:true,attributeFilter:['open']});
         const el=(tag,parent,id)=>{const n=document.createElement(tag);if(id)n.id=id;parent.append(n);return n};
         const hud=el('aside',document.body,'zpHud');hud.hidden=true;
         hud.innerHTML='<b>● RECORDING</b><div>'+['Time','Distance','Altitude','Speed'].map(s=>'<span><small>'+s+'</small><output></output></span>').join('')+'</div>';
