@@ -249,6 +249,197 @@ final class Navigator: NSObject, ObservableObject, WKNavigationDelegate, WKUIDel
     override init() {
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .default()
+        let trackingUI = #"""
+        (()=>{
+        'use strict';
+        const $=id=>document.getElementById(id), journal=$('journal'),from=$('since'),to=$('until');
+        if(!journal||!from||!to||!$('totalCard'))return;
+        const style=document.createElement('style');
+        style.textContent=`
+        #zpHud{position:fixed;z-index:798;left:12px;bottom:calc(var(--bottom,0px) + 52px);width:min(370px,calc(100vw - 100px));background:#111e2ef2;color:white;border-radius:18px;padding:12px;box-sizing:border-box;box-shadow:0 3px 14px #0004;font:14px system-ui}
+        #zpHud[hidden],body.navMode #zpHud{display:none!important}
+        #zpHud b{color:#ffd438;font-size:12px;letter-spacing:.6px}
+        #zpHud div{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:7px;font-size:17px;font-weight:600;font-variant-numeric:tabular-nums}
+        #zpHud small{display:block;font-size:11px;font-weight:400;color:#bfccdc}
+        #zpRanges{grid-column:1;display:flex;flex-wrap:wrap;gap:5px;padding:8px 0;align-items:center}
+        #zpRanges button,#zpAtlas button{font:600 13px system-ui;min-height:40px;padding:6px 10px;color:inherit;background:#8795a31c;border:1px solid #8795a356;border-radius:12px;width:auto}
+        #zpRanges button:last-child{background:#ffd438;color:#152234;margin-left:auto}
+        #zpRanges strong{width:100%;font:600 15px system-ui;padding:5px 0}
+        #zpAtlas[open]{display:flex;flex-direction:column;position:fixed;inset:0;width:100%;height:100dvh;max-width:none;max-height:none;box-sizing:border-box;background:#111c29;color:white;border:0;padding:var(--top,0px) 0 var(--bottom,0px);margin:0}
+        #zpAtlas header{position:static;display:flex;align-items:center;justify-content:space-between;padding:10px}
+        #zpAtlas section{flex:1;min-height:100px}
+        #zpAtlas footer{padding:14px;font:600 16px system-ui}
+        #zpAtlas small{display:block;color:#bfd0dd;margin-top:6px}
+        `;
+        document.head.append(style);
+        const el=(tag,parent,id)=>{const n=document.createElement(tag);if(id)n.id=id;parent.append(n);return n};
+        const hud=el('aside',document.body,'zpHud');hud.hidden=true;
+        hud.innerHTML='<b>● RECORDING</b><div>'+['Time','Distance','Altitude','Speed'].map(s=>'<span><small>'+s+'</small><output></output></span>').join('')+'</div>';
+        const fields=hud.querySelectorAll('output'),miles=m=>(m/1609.344).toFixed(2)+' mi',pad=n=>String(n).padStart(2,'0');
+        let profile=null,trace=[],layer,painted=0,reading=0,gen=0,paused=false;
+        function paint(){
+         const hide=document.body.classList.contains('navMode')||!trace.length||$('sum')?.getClientRects().length>0;
+         hud.hidden=hide;
+         if(hide){if(painted)layer?.clearLayers();painted=0;return}
+         if(!window.L||!window.__szMap||painted===trace.length)return;
+         layer??=window.L.layerGroup().addTo(window.__szMap);
+         layer.clearLayers();
+         let segment=[],prev;
+         function draw(){
+          if(segment.length>1)for(const [color,weight] of [['#fff',8],['#126aff',5]])window.L.polyline(segment,{color,weight,opacity:1,lineCap:'round',lineJoin:'round'}).addTo(layer);
+          segment=[];
+         }
+         for(const [t,x,y] of trace){if(t-prev>30000)draw();segment.push([y,x]);prev=t}
+         draw();painted=trace.length;
+        }
+        new MutationObserver(paint).observe(document.body,{attributes:true,attributeFilter:['class']});
+        if($('sum'))new MutationObserver(paint).observe($('sum'),{attributes:true,attributeFilter:['style','hidden','class']});
+        window.zpLiveTrail=(id,offset,points,meters,speed,alt,time,isPaused)=>{
+         paused=isPaused;
+         if(profile!==id){profile=id;trace=[];layer?.clearLayers();painted=0;closeAtlas();refresh()}
+         if(!offset){trace=[];if(painted)layer?.clearLayers();painted=0}
+         if(offset!==trace.length)return false;
+         for(const p of points)trace.push(p);
+         reading=time;
+         if(trace.length){
+         const sec=Math.max(0,Math.floor((time-trace[0][0])/1000));
+         fields[0].textContent=Math.floor(sec/3600)+':'+pad(Math.floor(sec/60)%60)+':'+pad(sec%60);
+         fields[1].textContent=miles(meters);
+         fields[2].textContent=alt===-99999?'—':Math.round(alt*3.28084)+' ft';
+         fields[3].textContent=speed<0?'—':(speed*2.23694).toFixed(1)+' mph';
+         }
+         paint();return true;
+        };
+        setInterval(()=>{if(!hud.hidden){
+         const stale=Date.now()-reading>20000;
+         hud.firstChild.textContent=paused?'Ⅱ PAUSED':stale?'● WAITING FOR GPS':'● RECORDING';
+         if(stale)fields[3].textContent='—';
+        }},3000);
+        const ranges=document.createElement('div');ranges.id='zpRanges';$('totalCard').after(ranges);
+        const summary=el('strong',ranges);
+        const dateKey=d=>d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate());
+        function period(d,kind){
+         const y=d.getFullYear(),m=d.getMonth(),v=d.getDate()-d.getDay();
+         const pair=kind==='Week'?[new Date(y,m,v),new Date(y,m,v+6)]:kind==='Year'?[new Date(y,0,1),new Date(y,11,31)]:[new Date(y,m,1),new Date(y,m+1,0)];
+         return pair.map(dateKey)
+        }
+        for(const kind of ['Week','Month','Year']){
+         const b=el('button',ranges);b.type='button';b.textContent=kind;b.onclick=()=>{
+         const d=from.value?new Date(from.value+'T12:00:00'):new Date();
+         [from.value,to.value]=period(d,kind);from.dispatchEvent(new Event('change',{bubbles:true}));refresh()
+         }}
+        const view=el('button',ranges);view.type='button';view.textContent='Map all';
+        function stats(log,a,b){
+         const start=+new Date(a+'T00:00:00'),end=new Date(b+'T00:00:00');end.setDate(end.getDate()+1);
+         let ms=0,meters=0;const trips=[];
+         for(const r of log){
+          const parts=Object.entries(r.parts||{}).filter(([,v])=>Number.isFinite(v)&&v>0);
+          if(parts.reduce((s,[,v])=>s+v,0)<8.04672)continue;
+          const m=parts.reduce((s,[k,v])=>k>=a&&k<=b?s+v:s,0);
+          if(!m)continue;
+          trips.push(r);meters+=m;
+          if(Number.isFinite(r.start)&&Number.isFinite(r.end))ms+=Math.max(0,Math.min(+end,r.end)-Math.max(start,r.start));
+         }
+         const minutes=Math.round(ms/60000);
+         return {start,end:+end,trips,label:trips.length+(trips.length===1?' trip':' trips')+' · '+miles(meters)+' · '+Math.floor(minutes/60)+' h '+pad(minutes%60)+' min'}
+        }
+        function refresh(){
+         view.disabled=true;
+         if(!profile||!from.value||!to.value||from.value>to.value){summary.textContent='';return}
+         try{
+         const data=JSON.parse(localStorage.getItem('zonepilot.trips.v1.'+profile)||'{}');
+         const result=stats(data.log||[],from.value,to.value);
+         summary.textContent=result.label;view.disabled=!result.trips.length;return result;
+         }catch{summary.textContent='Unable to read saved trips'}
+        }
+        new MutationObserver(refresh).observe($('miles'),{subtree:true,childList:true,characterData:true});
+         function decodePath(s){
+          if(typeof s!=='string'||!s.length)return [];
+          let at=0,lat=0,lng=0;
+          const out=[];
+          function read(){
+           let n=0,m=1;
+           while(at<s.length&&m<=33554432){
+            const c=s.charCodeAt(at++)-63;
+            if(c<0||c>63)break;
+            n+=(c%32)*m;if(c<32)return n%2?-(n+1)/2:n/2;
+            m*=32
+           }
+           throw Error('Invalid trip track')
+          }
+          while(at<s.length){
+           lat+=read();lng+=read();
+           if(Math.abs(lat)>9000000||Math.abs(lng)>18000000)throw Error('Invalid trip point');
+           out.push({lat:lat/1e5,lng:lng/1e5})
+          }
+          return out.length>1?out:[]
+         }
+        
+        function paths(fixes,start,end){
+         const lines=[];let line=[],prev;
+         for(const [t,x,y,acc,a,m] of fixes){
+          if(t<start||t>=end||acc>35||!Number.isFinite(x)||!Number.isFinite(y))continue;
+          if(t-prev>30000){if(line.length>1)lines.push(line);line=[]}
+          if(!line.length||m>0)line.push({lat:y,lng:x});
+          prev=t
+         }
+         if(line.length>1)lines.push(line);
+         return lines
+        }
+        function samples(id,token){
+         return new Promise((resolve,reject)=>{
+         const req=indexedDB.open('zonepilot.gps.samples',1);
+         req.onupgradeneeded=()=>req.result.createObjectStore('tracks');
+         req.onerror=()=>reject(req.error);
+         req.onsuccess=()=>{
+         const db=req.result;
+         try{
+         const q=db.transaction('tracks').objectStore('tracks').get([id,token]);
+         q.onsuccess=()=>resolve(q.result||[]);q.onerror=()=>reject(q.error)
+         }catch(e){reject(e)}finally{db.close()}
+         }
+         })
+        }
+        const atlas=el('dialog',document.body,'zpAtlas');
+        atlas.setAttribute('aria-label','Saved trip map');
+        let overlays=[];
+        function cleanup(){gen++;for(const line of overlays)line.setMap(null);overlays=[];atlas.replaceChildren()}
+        function closeAtlas(){if(atlas.open)atlas.close();cleanup()}
+        atlas.oncancel=closeAtlas;journal.addEventListener('close',closeAtlas);
+        view.onclick=async()=>{
+         const data=refresh();if(!data?.trips.length||atlas.open)return;
+         const stamp=++gen,id=profile;
+         const head=el('header',atlas),back=el('button',head);back.textContent='‹ Trips';back.onclick=closeAtlas;
+         el('b',head).textContent='All tracks';
+         const fit=el('button',head);fit.textContent='Fit all';
+         const canvas=el('section',atlas),foot=el('footer',atlas);foot.textContent=data.label;
+         const note=el('small',foot);note.textContent='Loading GPS tracks…';atlas.showModal();
+         const G=window.google?.maps;
+         if(!G?.Map){note.textContent='Map unavailable. Check your connection.';return}
+         const map=new G.Map(canvas,{center:{lat:27.95,lng:-82.46},zoom:10,maxZoom:19,gestureHandling:'greedy',streetViewControl:false,fullscreenControl:false,mapTypeControl:true});
+         const bounds=new G.LatLngBounds();let drawn=0;
+         fit.onclick=()=>{if(!bounds.isEmpty())map.fitBounds(bounds,38)};
+         for(const r of data.trips){
+          let lines=[];
+          try{
+           if(r.sampleCount)lines=paths(await samples(id,r.token),data.start,data.end);
+           else if(r.start>=data.start&&r.end<=data.end)lines=(r.paths||[]).map(decodePath).filter(p=>p.length>1)
+          }catch{}
+          if(stamp!==gen||id!==profile)return;
+          if(!lines.length)continue;
+          const color=['#1564ed','#008879','#9345ce','#ce4a18'][drawn++%4];
+          for(const path of lines){
+           for(const p of path)bounds.extend(p);
+           overlays.push(new G.Polyline({map,path,strokeColor:color,strokeWeight:4,strokeOpacity:.82,clickable:false}))
+          }
+          if(drawn%20===0)await new Promise(resolve=>setTimeout(resolve,0));
+          if(stamp!==gen)return;
+         }
+         fit.onclick();note.textContent=from.value+' – '+to.value+' · '+drawn+' of '+data.trips.length+' mapped'+(drawn<data.trips.length?' · Missing or incomplete GPS data':'');
+        };
+        })();
+        """#
+        config.userContentController.addUserScript(WKUserScript(source: trackingUI, injectionTime: .atDocumentEnd, forMainFrameOnly: true))
         let bridge = """
         const routeFields = ['avoid','avoidFreeways','avoidTolls','restricted'];
         const routeState = () => {
@@ -380,6 +571,7 @@ final class Navigator: NSObject, ObservableObject, WKNavigationDelegate, WKUIDel
         web.evaluateJavaScript("document.getElementById('exit')?.click()", completionHandler: nil)
     }
     @objc private func terminateNavigation(_ notification: Notification) {
+        recorder.closeCard()
         setFollowing(false)
         if #available(iOS 16.2, *) { RouteSession.finishBeforeTermination() }
     }
@@ -439,6 +631,7 @@ final class Navigator: NSObject, ObservableObject, WKNavigationDelegate, WKUIDel
             }
         }
         following = value
+        recorder.navigationChanged(value)
         UIApplication.shared.isIdleTimerDisabled = active && following
     }
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
