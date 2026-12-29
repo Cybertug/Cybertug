@@ -62,7 +62,7 @@ jobs:
           grep -Fq 'id="exit"' "$RUNNER_TEMP/zonepilot.html"
           grep -Fq 'function viewTrip(' "$RUNNER_TEMP/zonepilot.html"
           grep -Fq 'Tap a trip to view its map.' "$RUNNER_TEMP/zonepilot.html"
-          for feature in pilotRecord pilotPreview pilotErase pilotGuest; do
+          for feature in pilotRecord pilotPreview pilotErase pilotGuest journeyHome journeyMap journeyList journeyDetail previewBadges beginTwist zp.route.avoid; do
             grep -Fq "$feature" "$RUNNER_TEMP/zonepilot.html"
           done
           grep -Fq 'zpImportSamples' "$RUNNER_TEMP/zonepilot.html"
