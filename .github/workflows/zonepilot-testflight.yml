@@ -64,6 +64,28 @@ jobs:
             grep -Fq "$feature" "$RUNNER_TEMP/zonepilot.html"
           done
           grep -Fq 'zpImportSamples' "$RUNNER_TEMP/zonepilot.html"
+      - name: Verify live trail and period calculations
+        run: |
+          python3 - <<'PY'
+          import pathlib,textwrap
+          s=textwrap.dedent(pathlib.Path("GPS/ZoneGPS.swift").read_text().split('let trackingUI = #"""')[1].split('"""#')[0])
+          pathlib.Path("trail.js").write_text(s)
+          def fragment(a,b):return s[s.index(a):s.index(b,s.index(a))]
+          pathlib.Path("period.js").write_text(fragment('const fields=','let profile=').replace("hud.querySelectorAll('output')","[]")+fragment('const dateKey','for(const kind')+fragment('function stats','function refresh')+fragment('function paths','function samples'))
+          PY
+          node --check trail.js
+          cat >> period.js <<'JS'
+          const d=new Date(2026,11,28);
+          const [a,b]=period(d,'Week');
+          if(a!=='2026-12-27'||b!=='2027-01-02')throw Error('week');
+          if(period(new Date(2024,1,1),'Month')[1]!=='2024-02-29')throw Error('month');
+          if(period(d,'Year')[0]!=='2026-01-01')throw Error('year');
+          const r={start:+new Date(2026,10,30,23,30),end:+new Date(2026,11,1,1,0),parts:{'2026-11-30':1609.344,'2026-12-01':3218.688}};
+          if(stats([r],'2026-11-01','2026-12-31').label!=='1 trip · 3.00 mi · 1 h 30 min')throw Error('range');
+          if(stats([r],'2026-12-01','2026-12-01').label!=='1 trip · 2.00 mi · 1 h 00 min')throw Error('boundary');
+          if(paths([0,1000,60000,61000].map(t=>[t,1,2,5,0,10]),0,70000).length!==2)throw Error('signal gap');
+          JS
+          TZ=America/New_York node period.js
       - name: Check GPS round trip, stationary input and signal loss
         run: |
           set -euo pipefail
