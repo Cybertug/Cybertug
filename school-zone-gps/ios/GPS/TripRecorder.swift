@@ -1,3 +1,5 @@
+import ActivityKit
+import UIKit
 import Foundation
 import WebKit
 import CoreLocation
@@ -222,8 +224,81 @@ final class TripRecorder: NSObject, @preconcurrency CLLocationManagerDelegate {
     private var foreground = true
     private var lastUpdate = Date.distantPast
     private var lastFix: Date?
+    // Only the current drive is mirrored in memory. Disk keeps all original samples.
+    private var trace: [[Double]] = []
+    private var sent = 0
+    private var latestReading: CLLocation?
+    private var driveCard: AnyObject?
+    private var paused = false
+    private var lastCardUpdate = Date.distantPast
+    private var navigating = false
+    func navigationChanged(_ value: Bool) {
+        navigating = value
+        updateCard(force:true)
+    }
+    func closeCard() {
+        if #available(iOS 16.2, *), let card = driveCard as? Activity<DriveAttributes> {
+            driveCard = nil
+            lastCardUpdate = .distantPast
+            Task.detached { await card.end(nil, dismissalPolicy:.immediate) }
+        }
+    }
+    @objc private func driveCommand(_ note: Notification) {
+        guard #available(iOS 16.2, *), let card = driveCard as? Activity<DriveAttributes>,
+              let id = note.object as? String, card.attributes.session == id,
+              let action = note.userInfo?["action"] as? String else { return }
+        if action == "stop" { stop(); return }
+        if action == "pause", !paused {
+            paused = true
+            gps.stopUpdatingLocation()
+            do { try store.finish() } catch { stop(TripStore.failure(error)); return }
+            status = "Paused · Turn off to finish"
+            updateCard(force:true)
+            report()
+            deliver()
+        } else if action == "resume", paused {
+            paused = false
+            closeCard()
+            drive = TrackFilter.Drive()
+            filter = TrackFilter()
+            started = Date()
+            resetPreview()
+            count = 0
+            distance = 0
+            status = "Waiting for driving…"
+            enable()
+            report()
+        }
+    }
+    private func updateCard(force: Bool = false) {
+        guard #available(iOS 16.2, *) else { return }
+        guard !mode.isEmpty, !navigating, let first = trace.first, let fix = latestReading,
+              ActivityAuthorizationInfo().areActivitiesEnabled else { closeCard(); return }
+        if !force && Date().timeIntervalSince(lastCardUpdate) < 5 { return }
+        let start = Date(timeIntervalSince1970:first[0]/1000)
+        let state = DriveAttributes.ContentState(start:start, elapsed:max(0,Int(fix.timestamp.timeIntervalSince(start))),
+            miles:String(format:"%.2f mi",distance/1609.344),
+            altitude:fix.verticalAccuracy >= 0 ? String(format:"%.0f ft",fix.altitude*3.28084) : "—",
+            speed:fix.speed >= 0 ? String(format:"%.1f mph",fix.speed*2.23694) : "—",paused:paused)
+        let content = ActivityContent(state:state,staleDate:paused ? nil : fix.timestamp.addingTimeInterval(25))
+        if let card = driveCard as? Activity<DriveAttributes> {
+            Task { await card.update(content) }
+        } else if foreground && UIApplication.shared.applicationState == .active {
+            driveCard = try? Activity.request(attributes:DriveAttributes(),content:content,pushType:nil)
+        }
+        lastCardUpdate = Date()
+    }
+    private func resetPreview() {
+        trace.removeAll()
+        sent = 0
+        latestReading = nil
+    }
     override init() {
         super.init()
+        NotificationCenter.default.addObserver(self,selector:#selector(driveCommand(_:)),name:.driveAction,object:nil)
+        if #available(iOS 16.2, *) {
+            for old in Activity<DriveAttributes>.activities { Task { await old.end(nil,dismissalPolicy:.immediate) } }
+        }
         gps.delegate = self
         gps.desiredAccuracy = kCLLocationAccuracyBestForNavigation
         gps.distanceFilter = kCLDistanceFilterNone
@@ -241,6 +316,7 @@ final class TripRecorder: NSObject, @preconcurrency CLLocationManagerDelegate {
             mode = msg["action"]!
             started = Date()
             lastFix = nil
+            resetPreview()
             count = 0
             distance = 0
             filter = TrackFilter()
@@ -256,7 +332,7 @@ final class TripRecorder: NSObject, @preconcurrency CLLocationManagerDelegate {
         deliver()
     }
     private func enable() {
-        guard !mode.isEmpty else { return }
+        guard !paused, !mode.isEmpty else { return }
         guard gps.authorizationStatus == .authorizedAlways || gps.authorizationStatus == .authorizedWhenInUse,
               gps.accuracyAuthorization == .fullAccuracy else {
             stop("Enable Precise Location while using ZonePilot in Settings."); return
@@ -272,7 +348,7 @@ final class TripRecorder: NSObject, @preconcurrency CLLocationManagerDelegate {
         else { status = "Waiting for GPS…"; report() }
     }
     func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
-        guard !mode.isEmpty else { return }
+        guard !paused, !mode.isEmpty else { return }
         do {
             for fix in locations where fix.timestamp >= started {
                 guard fix.horizontalAccuracy.isFinite, (0...1000000).contains(fix.horizontalAccuracy) else { continue }
@@ -282,6 +358,8 @@ final class TripRecorder: NSObject, @preconcurrency CLLocationManagerDelegate {
                     if store.active == nil { status = fix.horizontalAccuracy > 35 ? "Weak GPS signal" : "Waiting for driving · GPS ±\(Int(fix.horizontalAccuracy)) m" }
                 case .parked:
                     try store.finish()
+                    closeCard()
+                    resetPreview()
                     count = 0
                     distance = 0
                     filter = TrackFilter()
@@ -296,12 +374,19 @@ final class TripRecorder: NSObject, @preconcurrency CLLocationManagerDelegate {
                         bytes.append(10)
                         count += 1
                         distance += row[5]
+                        if row[3] <= 35 {
+                            latestReading = point
+                            if trace.isEmpty || row[5] > 0 || row[0] - trace.last![0] > 30000 {
+                                trace.append([row[0],row[1],row[2]])
+                            }
+                        }
                     }
                     if !bytes.isEmpty { try store.append(bytes) }
                     status = (0...35).contains(fix.horizontalAccuracy) ? "GPS ±\(Int(fix.horizontalAccuracy)) m" : "Weak GPS signal"
                 }
             }
         } catch { stop(TripStore.failure(error)); return }
+        updateCard()
         if Date().timeIntervalSince(lastUpdate) >= 2 { report() }
     }
     func stop(_ message: String? = nil) {
@@ -311,6 +396,9 @@ final class TripRecorder: NSObject, @preconcurrency CLLocationManagerDelegate {
         var failure = message
         do { try store.finish() } catch { failure = TripStore.failure(error) }
         mode = ""
+        paused = false
+        closeCard()
+        resetPreview()
         owner?.recording = false
         drive = TrackFilter.Drive()
         status = failure ?? (count > 0 ? "Saving trip…" : "No new drive detected.")
@@ -331,7 +419,9 @@ final class TripRecorder: NSObject, @preconcurrency CLLocationManagerDelegate {
     func active(_ value: Bool) {
         foreground = value
         if value {
-            if !mode.isEmpty && Date().timeIntervalSince(lastFix ?? started) > 30 {
+            sent = 0
+            updateCard(force:true)
+            if !paused && !mode.isEmpty && Date().timeIntervalSince(lastFix ?? started) > 30 {
                 status = "No recent GPS fix. Reconnecting…"
                 enable()
             }
@@ -342,6 +432,17 @@ final class TripRecorder: NSObject, @preconcurrency CLLocationManagerDelegate {
     private func report() {
         guard foreground, !profile.isEmpty else { return }
         lastUpdate = Date()
+        let fix = latestReading
+        let speed = fix?.speed ?? -1
+        let altitude = (fix?.verticalAccuracy ?? -1) >= 0 ? fix?.altitude : nil
+        let args: [String:Any] = ["id":profile, "offset":sent, "points":Array(trace.dropFirst(sent)),
+            "meters":distance, "paused":paused, "speed": !paused && speed.isFinite ? speed : -1,
+            "alt":altitude?.isFinite == true ? altitude! : -99999.0,
+            "time":(fix?.timestamp.timeIntervalSince1970 ?? 0) * 1000]
+        sent = trace.count
+        owner?.web.callAsyncJavaScript("return window.zpLiveTrail?.(id,offset,points,meters,speed,alt,time,paused) ?? false", arguments:args, in:nil, in:.page) { [weak self] result in
+            if (try? result.get() as? Bool) != true { self?.sent = 0 }
+        }
         owner?.web.callAsyncJavaScript("window.zpTrackState?.(id,mode,meters,status)", arguments: ["id":profile,"mode":mode,"meters":distance,"status":mode.isEmpty ? status : "\(count) points · \(status)"], in:nil, in:.page, completionHandler:nil)
     }
     private func deliver() {
