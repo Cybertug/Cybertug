@@ -37,6 +37,13 @@ jobs:
               req=urllib.request.Request('https://api.appstoreconnect.apple.com/v1/'+path,headers={'Authorization':'Bearer '+token})
               with urllib.request.urlopen(req,timeout=20) as res: return json.load(res)['data']
           app=get('bundleIds?filter%5Bidentifier%5D=com.cybertug.schoolzonegps')[0]
-          caps=get('bundleIds/'+app['id']+'/bundleIdCapabilities?limit=200')
-          print('CarPlay capabilities:',[x['attributes']['capabilityType'] for x in caps if 'CARPLAY' in x['attributes']['capabilityType']])
+          import plistlib
+          profiles=get('bundleIds/'+app['id']+'/profiles')
+          for item in profiles:
+              data=item['attributes']
+              if data.get('profileState')!='ACTIVE':continue
+              raw=base64.b64decode(data['profileContent'])
+              xml=raw[raw.index(b'<?xml'):raw.index(b'</plist>')+8]
+              rights=plistlib.loads(xml)['Entitlements']
+              print('CarPlay capabilities:',data['profileType'],[k for k in rights if 'carplay' in k.lower()])
           PY
