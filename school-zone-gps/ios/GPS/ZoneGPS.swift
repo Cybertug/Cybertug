@@ -286,10 +286,16 @@ final class Navigator: NSObject, ObservableObject, WKNavigationDelegate, WKUIDel
         #zpHud b{color:#ffd438;font-size:12px;letter-spacing:.6px}
         #zpHud div{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:7px;font-size:17px;font-weight:600;font-variant-numeric:tabular-nums}
         #zpHud small{display:block;font-size:11px;font-weight:400;color:#bfccdc}
-        #zpRanges{grid-column:1;display:flex;flex-wrap:wrap;gap:5px;padding:8px 0;align-items:center}
-        #zpRanges button,#zpAtlas button{font:600 13px system-ui;min-height:40px;padding:6px 10px;color:inherit;background:#8795a31c;border:1px solid #8795a356;border-radius:12px;width:auto}
-        #zpRanges button:last-child{background:#ffd438;color:#152234;margin-left:auto}
-        #zpRanges strong{width:100%;font:600 15px system-ui;padding:5px 0}
+        #zpAtlas button{font:600 13px system-ui;min-height:40px;padding:6px 10px;color:inherit;background:#8795a31c;border:1px solid #8795a356;border-radius:12px;width:auto}
+        #journal:focus{outline:none}
+        #journal #ledger #zpPeriods{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));margin:4px var(--pad,20px) 6px;border:1px solid var(--field,#bec5ce);border-radius:20px;overflow:hidden}
+        #journal #ledger #zpPeriods button{min-height:44px;margin:-3px 0;padding:0 4px;border:0;border-radius:0;font-size:14px;font-weight:400;color:var(--fg,#202124)!important}
+        #journal #ledger #zpPeriods button+button{border-left:1px solid var(--field,#bec5ce)}
+        #journal #ledger #zpPeriods button[aria-pressed=true]{background:#ffd438;color:#202124!important;font-weight:500}
+        #journal #ledger #zpRanges{grid-column:1;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;padding:10px var(--pad,20px);border-bottom:1px solid var(--line,#e2e5e9)}
+        #journal #ledger #zpRanges button{min-height:44px;gap:8px;padding:0 8px;border:1px solid var(--field,#bec5ce);border-radius:22px;font-size:14px;font-weight:500;color:var(--fg,#202124)!important}
+        #journal #ledger #zpRanges svg{width:18px;height:18px;flex:none;fill:none;stroke:var(--secondary,#5f6368);stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+        #journal #ledger #zpPeriods button:focus-visible{outline-offset:-5px}
         #zpAtlas[open]{display:flex;flex-direction:column;position:fixed;inset:0;width:100%;height:100dvh;max-width:none;max-height:none;box-sizing:border-box;background:#111c29;color:white;border:0;padding:var(--top,0px) 0 var(--bottom,0px);margin:0}
         #zpAtlas header{position:static;display:flex;align-items:center;justify-content:space-between;padding:10px}
         #zpAtlas section{flex:1;min-height:100px}
@@ -297,6 +303,8 @@ final class Navigator: NSObject, ObservableObject, WKNavigationDelegate, WKUIDel
         #zpAtlas small{display:block;color:#bfd0dd;margin-top:6px}
         `;
         document.head.append(style);
+        // Opening the page focuses the page itself, not the close button.
+        journal.setAttribute('autofocus','');
         const el=(tag,parent,id)=>{const n=document.createElement(tag);if(id)n.id=id;parent.append(n);return n};
         const hud=el('aside',document.body,'zpHud');hud.hidden=true;
         hud.innerHTML='<b>● RECORDING</b><div>'+['Time','Distance','Altitude','Speed'].map(s=>'<span><small>'+s+'</small><output></output></span>').join('')+'</div>';
@@ -344,19 +352,41 @@ final class Navigator: NSObject, ObservableObject, WKNavigationDelegate, WKUIDel
          if(stale)fields[3].textContent='—';
         }},3000);
         const ranges=document.createElement('div');ranges.id='zpRanges';$('totalCard').after(ranges);
-        const summary=el('strong',ranges);
+        const periods=document.createElement('div');periods.id='zpPeriods';periods.setAttribute('role','group');periods.setAttribute('aria-label','Period');$('totalCard').before(periods);
         const dateKey=d=>d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate());
         function period(d,kind){
          const y=d.getFullYear(),m=d.getMonth(),v=d.getDate()-d.getDay();
          const pair=kind==='Week'?[new Date(y,m,v),new Date(y,m,v+6)]:kind==='Year'?[new Date(y,0,1),new Date(y,11,31)]:[new Date(y,m,1),new Date(y,m+1,0)];
          return pair.map(dateKey)
         }
-        for(const kind of ['Week','Month','Year']){
-         const b=el('button',ranges);b.type='button';b.textContent=kind;b.onclick=()=>{
-         const d=from.value?new Date(from.value+'T12:00:00'):new Date();
-         [from.value,to.value]=period(d,kind);from.dispatchEvent(new Event('change',{bubbles:true}));refresh()
+        const kinds=['Day','Week','Month','Year'];
+        const noon=v=>new Date(v+'T12:00:00');
+        function current(){
+         if(!from.value||!to.value)return '';
+         if(from.value===to.value)return 'Day';
+         return kinds.slice(1).find(k=>period(noon(from.value),k).join()===from.value+','+to.value)||''
+        }
+        function choose(a,b){[from.value,to.value]=[a,b];from.dispatchEvent(new Event('change',{bubbles:true}));refresh()}
+        for(const kind of kinds){
+         const b=el('button',periods);b.type='button';b.textContent=kind;b.onclick=()=>{
+         const today=dateKey(new Date()),inside=from.value<=today&&today<=to.value;
+         const base=!from.value||inside?today:from.value;
+         if(kind==='Day')choose(base,base);else choose(...period(noon(base),kind))
          }}
-        const view=el('button',ranges);view.type='button';view.textContent='Map all';
+        // In a week, month or year the arrows move by that whole period.
+        for(const [id,step] of [['dayBack',-1],['dayNext',1]])$(id)?.addEventListener('click',event=>{
+         const kind=current();if(!kind||kind==='Day')return;
+         event.stopImmediatePropagation();
+         const d=noon(from.value);
+         if(kind==='Week')d.setDate(d.getDate()+7*step);else if(kind==='Month')d.setMonth(d.getMonth()+step);else d.setFullYear(d.getFullYear()+step);
+         choose(...period(d,kind))
+        },true);
+        const chip=(parent,name,path)=>{
+         const b=el('button',parent);b.type='button';
+         b.innerHTML='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="'+path+'"/></svg><span></span>';
+         b.lastChild.textContent=name;return b
+        };
+        const view=chip(ranges,'View on map','M9 4L3 6.500v13.500l6-2.500 6 2.500 6-2.500V4l-6 2.500ZM9 4v13.500M15 6.500V20');
         function stats(log,a,b){
          const start=+new Date(a+'T00:00:00'),end=new Date(b+'T00:00:00');end.setDate(end.getDate()+1);
          let ms=0,meters=0;const trips=[];
@@ -369,16 +399,20 @@ final class Navigator: NSObject, ObservableObject, WKNavigationDelegate, WKUIDel
           if(Number.isFinite(r.start)&&Number.isFinite(r.end))ms+=Math.max(0,Math.min(+end,r.end)-Math.max(start,r.start));
          }
          const minutes=Math.round(ms/60000);
-         return {start,end:+end,trips,label:trips.length+(trips.length===1?' trip':' trips')+' · '+miles(meters)+' · '+Math.floor(minutes/60)+' h '+pad(minutes%60)+' min'}
+         const time=minutes<60?minutes+' min':Math.floor(minutes/60)+' h '+pad(minutes%60)+' min';
+         return {start,end:+end,trips,time,label:trips.length+(trips.length===1?' trip':' trips')+' · '+miles(meters)+' · '+time}
         }
         function refresh(){
-         view.disabled=true;
-         if(!profile||!from.value||!to.value||from.value>to.value){summary.textContent='';return}
+         view.disabled=true;ranges.hidden=true;
+         const kind=current();for(const b of periods.children)b.setAttribute('aria-pressed',String(b.textContent===kind));
+         if(!profile||!from.value||!to.value||from.value>to.value)return;
          try{
          const data=JSON.parse(localStorage.getItem('zonepilot.trips.v1.'+profile)||'{}');
          const result=stats(data.log||[],from.value,to.value);
-         summary.textContent=result.label;view.disabled=!result.trips.length;return result;
-         }catch{summary.textContent='Unable to read saved trips'}
+         const n=result.trips.length;view.disabled=ranges.hidden=!n;
+         if(n)$('numTrips').textContent=n+(n===1?' trip':' trips')+' · '+result.time;
+         return result;
+         }catch{$('numTrips').textContent='Unable to read saved trips'}
         }
         new MutationObserver(refresh).observe($('miles'),{subtree:true,childList:true,characterData:true});
          function decodePath(s){
@@ -608,7 +642,7 @@ final class Navigator: NSObject, ObservableObject, WKNavigationDelegate, WKUIDel
          button(body,'Share image',()=>window.webkit.messageHandlers.shareTrack.postMessage(canvas.toDataURL('image/png').split(',')[1])).className='share';
          el('small',body).textContent='The image includes the trip shape, date and time.'
         }
-        const libraryButton=button(ranges,'Tracks',tracks);view.before(libraryButton);
+        chip(ranges,'Tracks','M8 6h13M8 12h13M8 18h13M3.500 6h.01M3.500 12h.01M3.500 18h.01').onclick=tracks;
         
         })();
         """#
