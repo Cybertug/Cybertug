@@ -286,7 +286,6 @@ final class Navigator: NSObject, ObservableObject, WKNavigationDelegate, WKUIDel
         #zpHud b{color:#ffd438;font-size:12px;letter-spacing:.6px}
         #zpHud div{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:7px;font-size:17px;font-weight:600;font-variant-numeric:tabular-nums}
         #zpHud small{display:block;font-size:11px;font-weight:400;color:#bfccdc}
-        #zpAtlas button{font:600 13px system-ui;min-height:40px;padding:6px 10px;color:inherit;background:#8795a31c;border:1px solid #8795a356;border-radius:12px;width:auto}
         #journal:focus{outline:none}
         #journal #ledger #zpPeriods{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));margin:4px var(--pad,20px) 6px;border:1px solid var(--field,#bec5ce);border-radius:20px;overflow:hidden}
         #journal #ledger #zpPeriods button{min-height:44px;margin:-3px 0;padding:0 4px;border:0;border-radius:0;font-size:14px;font-weight:400;color:var(--fg,#202124)!important}
@@ -296,11 +295,26 @@ final class Navigator: NSObject, ObservableObject, WKNavigationDelegate, WKUIDel
         #journal #ledger #zpRanges button{min-height:44px;gap:8px;padding:0 8px;border:1px solid var(--field,#bec5ce);border-radius:22px;font-size:14px;font-weight:500;color:var(--fg,#202124)!important}
         #journal #ledger #zpRanges svg{width:18px;height:18px;flex:none;fill:none;stroke:var(--secondary,#5f6368);stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
         #journal #ledger #zpPeriods button:focus-visible{outline-offset:-5px}
-        #zpAtlas[open]{display:flex;flex-direction:column;position:fixed;inset:0;width:100%;height:100dvh;max-width:none;max-height:none;box-sizing:border-box;background:#111c29;color:white;border:0;padding:var(--top,0px) 0 var(--bottom,0px);margin:0}
-        #zpAtlas header{position:static;display:flex;align-items:center;justify-content:space-between;padding:10px}
-        #zpAtlas section{flex:1;min-height:100px}
-        #zpAtlas footer{padding:14px;font:600 16px system-ui}
-        #zpAtlas small{display:block;color:#bfd0dd;margin-top:6px}
+        #zpAtlas,#tripViewer{--paper:#fff;--fg:#202124;--secondary:#5f6368;--line:#e2e5e9;--ink:#064b93;--field:#bec5ce}
+        [data-theme=dark] :is(#zpAtlas,#tripViewer){--paper:#1b1d1f;--fg:#e8eaed;--secondary:#a5aab2;--line:#303337;--ink:#ffd438;--field:#50555b}
+        #zpAtlas[open]{display:flex;flex-direction:column;position:fixed;inset:0;width:100%;height:100dvh;max-width:none;max-height:none;box-sizing:border-box;background:var(--paper);color:var(--fg);border:0;padding:max(var(--top,0px),env(safe-area-inset-top,0px)) 0 0;margin:0;font:400 15px/1.35 system-ui}
+        #zpAtlas:focus,#tripViewer:focus{outline:none}
+        #zpAtlas button{font:400 15px system-ui;height:auto;min-height:44px;padding:0 8px;color:var(--ink);background:none;border:0;border-radius:0;width:auto}
+        #zpAtlas button:active{opacity:.6}
+        #zpAtlas header,#zpAtlas header:only-child{position:static;display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);align-items:center;padding:4px 12px;border-bottom:1px solid var(--line);flex:none;background:none;color:inherit}
+        #zpAtlas header b{font-weight:500;font-size:16px;grid-column:2}
+        #zpAtlas header button:first-child{justify-self:start}
+        #zpAtlas header button:last-child:not(:first-child){justify-self:end;grid-column:3}
+        #zpAtlas section{flex:1;min-height:100px;background:var(--line)}
+        #zpAtlas footer{padding:14px 20px calc(14px + max(var(--bottom,0px),env(safe-area-inset-bottom,0px)));font-size:16px;border-top:1px solid var(--line)}
+        #zpAtlas small{display:block;color:var(--secondary);font-size:13px;margin-top:4px}
+        #tripViewer#tripViewer{background:var(--paper);color:var(--fg);--accent:var(--ink);--dim:var(--secondary);--edge:var(--line)}
+        #tripViewer#tripViewer header button{font-weight:400}
+        #tripViewer#tripViewer header b{font-size:16px;font-weight:500}
+        #tripViewer#tripViewer .trackSummary{padding:14px 20px calc(14px + max(var(--bottom,0px),env(safe-area-inset-bottom,0px)));max-height:39%}
+        #tripViewer#tripViewer .trackStats{font-weight:400}
+        #tripViewer#tripViewer .trackStats strong{font-size:26px;font-weight:400;color:var(--fg)}
+        #tripViewer#tripViewer .trackStop{grid-template-columns:24px 74px 1fr;font-size:15px}
         `;
         document.head.append(style);
         // Opening the page focuses the page itself, not the close button.
@@ -463,7 +477,14 @@ final class Navigator: NSObject, ObservableObject, WKNavigationDelegate, WKUIDel
          }
          })
         }
-        const atlas=el('dialog',document.body,'zpAtlas');
+        const atlas=el('dialog',document.body,'zpAtlas');atlas.tabIndex=-1;
+        // No keyboard ring on the back button when a screen opens; the screen itself takes focus.
+        document.addEventListener('focusin',e=>{
+         const box=e.target.closest?.('#zpAtlas,#tripViewer');
+         if(!box||!e.target.closest('header')||performance.now()-(box.zpOpened??performance.now())>500)return;
+         box.zpOpened??=performance.now();box.tabIndex=-1;box.focus({preventScroll:true});
+         box.addEventListener('close',()=>box.zpOpened=null,{once:true})
+        });
         atlas.setAttribute('aria-label','Saved trip map');
         let overlays=[];
         function cleanup(){gen++;for(const line of overlays)line.setMap(null);overlays=[];atlas.replaceChildren()}
@@ -498,7 +519,7 @@ final class Navigator: NSObject, ObservableObject, WKNavigationDelegate, WKUIDel
           if(drawn%20===0)await new Promise(resolve=>setTimeout(resolve,0));
           if(stamp!==gen)return;
          }
-         fit.onclick();note.textContent=from.value+' – '+to.value+' · '+drawn+' of '+data.trips.length+' mapped'+(drawn<data.trips.length?' · Missing or incomplete GPS data':'');
+         fit.onclick();note.textContent=[...new Set([from.value,to.value])].map(v=>new Date(v+'T12:00').toLocaleDateString('en-US',{month:'short',day:'numeric',year:'numeric'})).join(' – ')+' · '+drawn+' of '+data.trips.length+' mapped'+(drawn<data.trips.length?' · Missing or incomplete GPS data':'');
         };
         
         function sensors(rows){
@@ -554,12 +575,10 @@ final class Navigator: NSObject, ObservableObject, WKNavigationDelegate, WKUIDel
         function poster(canvas,r,lines,values,story){
          canvas.width=1080;canvas.height=story?1920:1200;
          const c=canvas.getContext('2d'),h=canvas.height;
-         const bg=c.createLinearGradient(0,0,0,h);
-         bg.addColorStop(0,'#0a1223');bg.addColorStop(.56,'#183572');bg.addColorStop(1,'#0c1321');
-         c.fillStyle=bg;c.fillRect(0,0,1080,h);
-         function label(s,x,y,size,color='#fff'){c.font='600 '+size+'px system-ui';c.fillStyle=color;c.fillText(s,x,y,960)}
+         c.fillStyle='#fff';c.fillRect(0,0,1080,h);
+         function label(s,x,y,size,color='#202124'){c.font='600 '+size+'px system-ui';c.fillStyle=color;c.fillText(s,x,y,960)}
          label(driveName(r.start),60,100,54);
-         label(new Date(r.start).toLocaleString('en-US'),60,161,34,'#c4d6f0');
+         label(new Date(r.start).toLocaleString('en-US'),60,161,34,'#5f6368');
          let left=Infinity,right=-Infinity,top=-Infinity,bottom=Infinity;
          for(const path of lines)for(const p of path){left=Math.min(left,p.lng);right=Math.max(right,p.lng);top=Math.max(top,p.lat);bottom=Math.min(bottom,p.lat)}
          if(lines.length){
@@ -568,20 +587,23 @@ final class Navigator: NSObject, ObservableObject, WKNavigationDelegate, WKUIDel
          c.lineCap=c.lineJoin='round';c.beginPath();
          for(const path of lines)path.forEach((p,i)=>i?c.lineTo(...xy(p)):c.moveTo(...xy(p)));
          for(const [color,width] of [['white',20],['#156aff',12]]){c.strokeStyle=color;c.lineWidth=width;c.stroke()}
-         for(const [p,color] of [[lines[0][0],'#29bc76'],[lines.at(-1).at(-1),'#fb5648']]){
+         for(const [p,color] of [[lines[0][0],'#087674'],[lines.at(-1).at(-1),'#2455be']]){
          c.beginPath();c.arc(...xy(p),18,0,2*Math.PI);c.fillStyle=color;c.fill();c.lineWidth=5;c.strokeStyle='white';c.stroke()}
          }else label('No GPS trace available',60,410,38);
-         values.forEach(([k,v],i)=>{const x=60+i%3*330,y=h-345+Math.floor(i/3)*138;label(k,x,y,30,'#b9c9de');label(v,x,y+60,46)});
-         label('ZonePilot GPS',60,h-42,33,'#ffd438')
+         values.forEach(([k,v],i)=>{const x=60+i%3*330,y=h-345+Math.floor(i/3)*138;label(k,x,y,30,'#5f6368');label(v,x,y+60,46)});
+         label('ZonePilot GPS',60,h-42,33,'#202124')
         }
         
         style.textContent+=`
-        #zpAtlas .library{overflow:auto;padding:12px;flex:1}
-        #zpAtlas .library button{display:block;background:#1c2b40;border:0;border-left:4px solid #438aff;text-align:left;width:100%;margin:10px 0;padding:15px;font-size:17px}
-        #zpAtlas .library small{font-size:14px;font-weight:400}
-        #zpAtlas input{width:100%;box-sizing:border-box;padding:13px 16px;border-radius:15px;background:#223047;color:white;font:16px system-ui;border:1px solid #475c75}
-        #zpAtlas canvas.poster{display:block;width:100%;max-width:520px;max-height:62dvh;object-fit:contain;margin:0 auto 14px;border-radius:18px}
-        #zpAtlas .library button.share{background:#ffd438;color:#141e30;text-align:center;border:none}
+        #zpAtlas .library{overflow:auto;padding:14px 20px calc(20px + max(var(--bottom,0px),env(safe-area-inset-bottom,0px)));flex:1}
+        #zpAtlas .library button{display:block;text-align:left;padding:0}
+        #zpAtlas .library .row{width:100%;border-bottom:1px solid var(--line);padding:12px 0;color:var(--fg)}
+        #zpAtlas .library .row:first-child{border-top:1px solid var(--line)}
+        #zpAtlas input{width:100%;box-sizing:border-box;min-height:44px;padding:0 16px;border-radius:22px;background:none;color:var(--fg);font:16px system-ui;border:1px solid var(--field)}
+        #zpAtlas input::placeholder{color:var(--secondary)}
+        #zpAtlas canvas.poster{display:block;width:100%;max-width:520px;max-height:62dvh;object-fit:contain;margin:0 auto 14px;border-radius:8px;border:1px solid var(--line);box-sizing:border-box}
+        #zpAtlas .library :is(.share,.map){width:100%;min-height:48px;margin-top:12px;border-radius:24px;text-align:center;font-weight:500;border:1px solid var(--field);color:var(--fg)}
+        #zpAtlas .library .share{background:#ffd438;color:#202124;border:0}
         `;
         function button(parent,title,action){
          const b=el('button',parent);b.type='button';b.textContent=title;b.onclick=action;return b
@@ -603,7 +625,7 @@ final class Navigator: NSObject, ObservableObject, WKNavigationDelegate, WKUIDel
          for(const r of data.trips.slice().sort((a,b)=>newest?b.start-a.start:a.start-b.start)){
          const name=driveName(r.start),date=new Date(r.start).toLocaleString('en-US',{dateStyle:'medium',timeStyle:'short'});
          if(!(name+' '+date+' '+dateKey(new Date(r.start))).toLowerCase().includes(q))continue;
-         const row=button(list,name,()=>detail(r));const v=details(r);
+         const row=button(list,name,()=>detail(r));row.className='row';const v=details(r);
          el('small',row).textContent=date+' · '+v[0][1]+' · '+v[1][1]
          }
          if(!list.children.length)el('p',list).textContent='No matching tracks for these dates.'
@@ -638,7 +660,7 @@ final class Navigator: NSObject, ObservableObject, WKNavigationDelegate, WKUIDel
          }
          for(const [p,color] of [[lines[0][0],'#20c572'],[lines.at(-1).at(-1),'#ee433f']])overlays.push(new G.Marker({map,position:p,icon:{path:G.SymbolPath.CIRCLE,fillColor:color,fillOpacity:1,scale:8,strokeColor:'white',strokeWeight:2}}));
          map.fitBounds(bounds,42);el('footer',atlas).textContent=values.slice(0,3).map(v=>v[1]).join(' · ')
-         });
+         }).className='map';
          el('small',body).textContent='Full trip · Estimated elevation change. A dash means no data.';
          button(body,'Share image',()=>window.webkit.messageHandlers.shareTrack.postMessage(canvas.toDataURL('image/png').split(',')[1])).className='share';
          el('small',body).textContent='The image includes the trip shape, date and time.'
