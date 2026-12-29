@@ -1,0 +1,21 @@
+name: ZonePilot track UI contract
+on:
+  push:
+    paths: ['.github/workflows/zonepilot-track-ui.yml']
+permissions: {}
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Identify public journal data formats and map hooks
+        run: |
+          curl -fsS --retry 2 'https://school-zone-gps.luciano-barrios.workers.dev/' -o page.html
+          python3 - <<'PY'
+          import re
+          page=open('page.html').read()
+          for line in page.splitlines():
+              if re.search(r'__szMap\s*=|__szMap\.|new G.Map\(|window\..*?=gm\b',line) and len(line)<400: print('MAP',line[:250])
+          js=page.split('const journal=(()=>')[-1].split('</script>')[0]
+          for i,line in enumerate(js.splitlines()):
+              if re.search(r'log\b|\.track\b|\.samples\b|\.path\b|\.start\b|\.end\b|\.meters\b|\.points\b|indexedDB|localStorage|zpImport|function viewTrip|\.profile|\.uid|since|until|trackMap|tripCanvas',line) and not re.search('key|token|secret|credential|https:',line,re.I): print('UI',i,line[:400])
+          PY
