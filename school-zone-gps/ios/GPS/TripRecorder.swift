@@ -370,7 +370,9 @@ final class TripRecorder: NSObject, @preconcurrency CLLocationManagerDelegate {
                     var bytes = Data()
                     for point in points {
                         guard let row = filter.sampleRow(point) else { continue }
-                        bytes.append(try JSONEncoder().encode(row))
+                        let speed = point.speed.isFinite && point.speed >= 0 && point.speed <= 65 && point.horizontalAccuracy <= 35 ? point.speed : -1
+                        let altitude = point.altitude.isFinite && (0...10).contains(point.verticalAccuracy) ? point.altitude : -99999
+                        bytes.append(try JSONEncoder().encode(row + [speed, altitude]))
                         bytes.append(10)
                         count += 1
                         distance += row[5]
@@ -461,7 +463,7 @@ final class TripRecorder: NSObject, @preconcurrency CLLocationManagerDelegate {
                 continue
             }
             store.pending.insert(token)
-            web.callAsyncJavaScript("return await (window.zpImportSamples?.(id,token,rows) ?? false)", arguments:["id":id,"token":url.lastPathComponent,"rows":rows], in:nil, in:.page) { [weak self] result in
+            web.callAsyncJavaScript("return await (window.zpTrackImport?.(id,token,rows) ?? false)", arguments:["id":id,"token":url.lastPathComponent,"rows":rows], in:nil, in:.page) { [weak self] result in
                 guard let self else { return }
                 let saved = (try? result.get() as? Bool) == true
                 try? self.store.complete(token, saved:saved)
