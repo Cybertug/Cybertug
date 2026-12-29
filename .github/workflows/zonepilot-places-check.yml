@@ -1,0 +1,17 @@
+name: ZonePilot public map compatibility
+on:
+  push:
+    paths: ['.github/workflows/zonepilot-places-check.yml']
+permissions: {}
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Identify school layer and destination selection interfaces
+        run: |
+          curl -fsS --retry 2 'https://school-zone-gps.luciano-barrios.workers.dev/' -o page.html
+          python3 - <<'PY'
+          import re
+          for i,l in enumerate(open('page.html')):
+              if re.search(r"schoolLayer|drawSchools|drawFloridaSchools|\bSD\b|\bDEST\b|\bresolve\(|\bbuild\(|\bselectPlace|\bchoosePlace|\bsetDestination|\bpilotPreview|\bid=.d.|\bds\b|\bavoid.\).on|\bavoid.\).addEvent|\bfunction search",l) and not re.search('key|token|secret|credential|https:|^#|^\\.',l,re.I): print('UI',i,l[:320].strip())
+          PY
