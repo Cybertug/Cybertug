@@ -46,6 +46,10 @@ jobs:
           grep -Fq 'max(env(safe-area-inset-top' GPS/ZoneGPS.swift
           grep -Fq 'RouteSession.clearOrphans()' GPS/ZoneGPS.swift
           grep -Fq 'ExitRouteButton(id: ctx.attributes.sessionID)' RouteBanner/RouteWidget.swift
+          grep -Fq 'UIScene.didDisconnectNotification' GPS/ZoneGPS.swift
+          grep -Fq 'RouteSession.finishBeforeTermination()' GPS/ZoneGPS.swift
+          grep -Fq 'Task.detached(priority: .userInitiated)' GPS/RouteSession.swift
+          grep -Fq 'ViewThatFits(in: .horizontal)' RouteBanner/RouteWidget.swift
       - name: Check live trip maps before TestFlight upload
         run: |
           set -euo pipefail
