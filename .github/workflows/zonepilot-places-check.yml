@@ -13,5 +13,5 @@ jobs:
           python3 - <<'PY'
           import re
           for i,l in enumerate(open('page.html')):
-              if (495<=i<=509 or 1433<=i<=1476 or 1574<=i<=1614 or 1771<=i<=1785 or 1803<=i<=1809 or 1052<=i<=1068 or 'selected=' in l or 'window.L=' in l or 'zpLayers' in l or 'function resolve' in l) and not re.search('key|token|secret|credential|https:|^#|^\\.',l,re.I): print('UI',i,l[:320].strip())
+              if (522<=i<=543 or 557<=i<=565 or 1480<=i<=1506 or 2621<=i<=2646 or 1433<=i<=1439 or 'id="d"' in l or 'id="ds"' in l) and not re.search('key|token|secret|credential|https:|^#|^\\.',l,re.I): print('UI',i,l[:320].strip())
           PY
