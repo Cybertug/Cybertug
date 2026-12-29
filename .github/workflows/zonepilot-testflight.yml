@@ -74,7 +74,7 @@ jobs:
           const assert=require('node:assert/strict');
           const data=new Map(),ids=new Map(),doc={};
           class Node {
-           constructor(tag){this.tag=tag;this.style={};this.classes={};this.classList={contains:()=>false};this.children=[];this.value='';this.events={}}
+           constructor(tag){this.tag=tag;this.style={};this.classes={};this.classList={contains:()=>false,add:name=>{this.classes[name]=true}};this.children=[];this.value='';this.events={}}
            append(n){this.children.push(n)}
            setAttribute(k,v){this[k]=v}
            insertAdjacentHTML(){}
@@ -121,6 +121,19 @@ jobs:
           window.__SZ_MAP_MODE='google';window.__szMap={};
           require('node:vm').runInNewContext(require('fs').readFileSync('places.js','utf8'),{window,document,location,localStorage,setInterval,clearInterval});
           buttons[0].click();const menu=document.body.children[3];
+          assert(document.body.classes.zpMergedControls);
+          window.zpSetOption=(id,value)=>{document.getElementById(id).checked=value;return true};
+          let opened=false;window.zpShowSettings=()=>opened=true;
+          find(menu,'Route options').click();
+          for(const name of ['Avoid schools','Avoid freeways','Avoid tolls','Other locations']){
+           const row=menu.children.find(c=>find(c,name));
+           assert(row);row.click();assert.equal(row['aria-checked'],'true');
+          }
+          find(menu,'Settings').click();assert(opened);
+          buttons[0].click();find(menu,'Route options').click();find(menu,'Map Modes').click();
+          document.body.classList.contains=k=>k==='navMode';buttons[0].click();
+          assert(find(menu,'Route options').disabled);
+          document.body.classList.contains=()=>false;buttons[0].click();
           find(menu,'Satellite').click();assert.equal(gm.type,'hybrid');
           find(menu,'Labels').click();assert.equal(gm.type,'satellite');
           find(menu,'Terrain').click();assert.equal(gm.type,'terrain');
