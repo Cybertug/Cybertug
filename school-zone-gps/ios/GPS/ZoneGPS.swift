@@ -170,6 +170,9 @@ struct Dashboard: View {
             if Navigator.googleEnabled { _ = GIDSignIn.sharedInstance.handle(url) }
         }
         .onChange(of: phase) { model.setActive($0 == .active) }
+        .sheet(item: $model.shareCard) { card in
+            TrackShareView(image:card.image)
+        }
         .fullScreenCover(isPresented: $model.info) {
             PilotFlow(model: model, receipt: receipt, reset: resetAgreement)
                 .preferredColorScheme(model.night.map { $0 ? .dark : .light })
@@ -181,6 +184,18 @@ struct WebMap: UIViewRepresentable {
     let model: Navigator
     func makeUIView(context: Context) -> WKWebView { model.web }
     func updateUIView(_ view: WKWebView, context: Context) {}
+}
+
+struct TrackCard: Identifiable {
+    let id = UUID()
+    let image: UIImage
+}
+private struct TrackShareView: UIViewControllerRepresentable {
+    let image: UIImage
+    func makeUIViewController(context: Context) -> UIActivityViewController {
+        UIActivityViewController(activityItems:[image],applicationActivities:nil)
+    }
+    func updateUIViewController(_ controller:UIActivityViewController, context:Context) {}
 }
 
 @MainActor
@@ -212,6 +227,7 @@ private final class PilotWebView: WKWebView {
 @MainActor
 final class Navigator: NSObject, ObservableObject, WKNavigationDelegate, WKUIDelegate, @preconcurrency CLLocationManagerDelegate {
     static let home = URL(string: "https://school-zone-gps.luciano-barrios.workers.dev/")!
+    @Published var shareCard: TrackCard?
     @Published var info = false
     @Published var mapSheet: MapSheet?
     @Published var appearanceChoice = "system"
@@ -275,6 +291,8 @@ final class Navigator: NSObject, ObservableObject, WKNavigationDelegate, WKUIDel
         const el=(tag,parent,id)=>{const n=document.createElement(tag);if(id)n.id=id;parent.append(n);return n};
         const hud=el('aside',document.body,'zpHud');hud.hidden=true;
         hud.innerHTML='<b>● RECORDING</b><div>'+['Time','Distance','Altitude','Speed'].map(s=>'<span><small>'+s+'</small><output></output></span>').join('')+'</div>';
+        hud.onclick=()=>$('myTrips')?.click();
+        hud.setAttribute('aria-label','Open My mileage');
         const fields=hud.querySelectorAll('output'),miles=m=>(m/1609.344).toFixed(2)+' mi',pad=n=>String(n).padStart(2,'0');
         let profile=null,trace=[],layer,painted=0,reading=0,gen=0,paused=false;
         function paint(){
@@ -312,7 +330,7 @@ final class Navigator: NSObject, ObservableObject, WKNavigationDelegate, WKUIDel
         };
         setInterval(()=>{if(!hud.hidden){
          const stale=Date.now()-reading>20000;
-         hud.firstChild.textContent=paused?'Ⅱ PAUSED':stale?'● WAITING FOR GPS':'● RECORDING';
+         hud.firstChild.textContent=paused?'Ⅱ PAUSED':stale?'● WAITING FOR GPS':'● '+driveName(trace[0][0]);
          if(stale)fields[3].textContent='—';
         }},3000);
         const ranges=document.createElement('div');ranges.id='zpRanges';$('totalCard').after(ranges);
@@ -437,6 +455,151 @@ final class Navigator: NSObject, ObservableObject, WKNavigationDelegate, WKUIDel
          }
          fit.onclick();note.textContent=from.value+' – '+to.value+' · '+drawn+' of '+data.trips.length+' mapped'+(drawn<data.trips.length?' · Missing or incomplete GPS data':'');
         };
+        
+        function sensors(rows){
+         let high=null,base=null,up=0,down=0,n=0,last=0;
+         for(const [t,x,y,acc,a,m,s,h] of rows){
+          if(s>=0&&s<=65)high=Math.max(high??0,s);
+          if(!Number.isFinite(h)||h===-99999||acc>35)continue;
+          if(t-last>30000)base=null;
+          last=t;n++;
+          if(base===null){base=h;continue}
+          const delta=h-base;
+          if(Math.abs(delta)<3)continue;
+          if(delta>0)up+=delta;else down-=delta;
+          base=h;
+         }
+         return {high,up:n>1?up:null,down:n>1?down:null}
+        }
+        window.zpTrackImport=async(id,token,raw)=>{
+         if(!window.zpImportSamples)return false;
+         const rows=raw.trim().split('\n').map(l=>JSON.parse(l));
+         if(rows[0]?.length!==8)return window.zpImportSamples(id,token,raw);
+         const ok=await window.zpImportSamples(id,token,rows.map(r=>JSON.stringify(r.slice(0,6))).join('\n')+'\n');
+         if(!ok)return false;
+         const metrics=sensors(rows);
+         // Attach the summary to the existing sample array so deletion removes both.
+         return new Promise(resolve=>{
+         const req=indexedDB.open('zonepilot.gps.samples',1);
+         req.onerror=()=>resolve(false);
+         req.onsuccess=()=>{
+         const db=req.result;
+         try{
+         const tx=db.transaction('tracks','readwrite'),table=tx.objectStore('tracks'),key=[id,token],q=table.get(key);
+         q.onsuccess=()=>{if(q.result){q.result.zpMetrics=metrics;table.put(q.result,key)}};
+         tx.oncomplete=()=>resolve(true);tx.onabort=()=>resolve(false);
+         }catch{resolve(false)}finally{db.close()}
+         }
+         })
+        };
+        function driveName(t){
+         const d=new Date(t),h=d.getHours();
+         return d.toLocaleDateString('en-US',{weekday:'long'})+' '+(h<6||h>=20?'Night':h<12?'Morning':h<17?'Afternoon':'Evening')+' Drive'
+        }
+        function duration(ms){
+         const s=Math.max(0,Math.round(ms/1000));
+         return (s>=3600?Math.floor(s/3600)+':':'')+pad(Math.floor(s/60)%60)+':'+pad(s%60)
+        }
+        function details(r,metrics={}){
+         const m=Object.values(r.parts).reduce((a,v)=>a+(Number.isFinite(v)&&v>0?v:0),0),dt=r.end-r.start;
+         const speed=v=>Number.isFinite(v)?(v*2.236936).toFixed(1)+' mph':'—';
+         const ft=v=>Number.isFinite(v)?(v*3.28084).toFixed(1)+' ft':'—';
+         return [['Distance',miles(m)],['Time',duration(dt)],['Average speed',speed(dt>0?1000*m/dt:null)],['Max speed',speed(metrics.high)],['Ascent',ft(metrics.up)],['Descent',ft(metrics.down)]]
+        }
+        function poster(canvas,r,lines,values,story){
+         canvas.width=1080;canvas.height=story?1920:1200;
+         const c=canvas.getContext('2d'),h=canvas.height;
+         const bg=c.createLinearGradient(0,0,0,h);
+         bg.addColorStop(0,'#0a1223');bg.addColorStop(.56,'#183572');bg.addColorStop(1,'#0c1321');
+         c.fillStyle=bg;c.fillRect(0,0,1080,h);
+         function label(s,x,y,size,color='#fff'){c.font='600 '+size+'px system-ui';c.fillStyle=color;c.fillText(s,x,y,960)}
+         label(driveName(r.start),60,100,54);
+         label(new Date(r.start).toLocaleString('en-US'),60,161,34,'#c4d6f0');
+         let left=Infinity,right=-Infinity,top=-Infinity,bottom=Infinity;
+         for(const path of lines)for(const p of path){left=Math.min(left,p.lng);right=Math.max(right,p.lng);top=Math.max(top,p.lat);bottom=Math.min(bottom,p.lat)}
+         if(lines.length){
+         const cos=Math.cos((top+bottom)*Math.PI/360),scale=Math.min(900/Math.max(.00001,(right-left)*cos),(h-735)/Math.max(.00001,top-bottom));
+         const xy=p=>[540+(p.lng-(left+right)/2)*cos*scale,(h-235)/2-(p.lat-(top+bottom)/2)*scale];
+         c.lineCap=c.lineJoin='round';c.beginPath();
+         for(const path of lines)path.forEach((p,i)=>i?c.lineTo(...xy(p)):c.moveTo(...xy(p)));
+         for(const [color,width] of [['white',20],['#156aff',12]]){c.strokeStyle=color;c.lineWidth=width;c.stroke()}
+         for(const [p,color] of [[lines[0][0],'#29bc76'],[lines.at(-1).at(-1),'#fb5648']]){
+         c.beginPath();c.arc(...xy(p),18,0,2*Math.PI);c.fillStyle=color;c.fill();c.lineWidth=5;c.strokeStyle='white';c.stroke()}
+         }else label('No GPS trace available',60,410,38);
+         values.forEach(([k,v],i)=>{const x=60+i%3*330,y=h-345+Math.floor(i/3)*138;label(k,x,y,30,'#b9c9de');label(v,x,y+60,46)});
+         label('ZonePilot GPS',60,h-42,33,'#ffd438')
+        }
+        
+        style.textContent+=`
+        #zpAtlas .library{overflow:auto;padding:12px;flex:1}
+        #zpAtlas .library button{display:block;background:#1c2b40;border:0;border-left:4px solid #438aff;text-align:left;width:100%;margin:10px 0;padding:15px;font-size:17px}
+        #zpAtlas .library small{font-size:14px;font-weight:400}
+        #zpAtlas input{width:100%;box-sizing:border-box;padding:13px 16px;border-radius:15px;background:#223047;color:white;font:16px system-ui;border:1px solid #475c75}
+        #zpAtlas canvas.poster{display:block;width:100%;max-width:520px;max-height:62dvh;object-fit:contain;margin:0 auto 14px;border-radius:18px}
+        #zpAtlas .library button.share{background:#ffd438;color:#141e30;text-align:center;border:none}
+        `;
+        function button(parent,title,action){
+         const b=el('button',parent);b.type='button';b.textContent=title;b.onclick=action;return b
+        }
+        function tracks(){
+         const data=refresh();if(!data)return;
+         cleanup();if(!atlas.open)atlas.showModal();
+         const head=el('header',atlas);
+         button(head,'‹ Mileage',closeAtlas);el('b',head).textContent='Tracks';
+         button(head,'Map all',()=>{closeAtlas();view.click()});
+         const body=el('div',atlas);body.className='library';
+         const search=el('input',body);search.type='search';search.placeholder='Search by day, name or date';search.setAttribute('aria-label','Search tracks');
+         el('small',body).textContent=data.label;
+         const list=el('div',body);
+         let newest=true;
+         const render=()=>{
+         list.replaceChildren();
+         const q=search.value.trim().toLowerCase();
+         for(const r of data.trips.slice().sort((a,b)=>newest?b.start-a.start:a.start-b.start)){
+         const name=driveName(r.start),date=new Date(r.start).toLocaleString('en-US',{dateStyle:'medium',timeStyle:'short'});
+         if(!(name+' '+date+' '+dateKey(new Date(r.start))).toLowerCase().includes(q))continue;
+         const row=button(list,name,()=>detail(r));const v=details(r);
+         el('small',row).textContent=date+' · '+v[0][1]+' · '+v[1][1]
+         }
+         if(!list.children.length)el('p',list).textContent='No matching tracks for these dates.'
+         };
+         const sort=button(body,'Newest first',()=>{newest=!newest;sort.textContent=newest?'Newest first':'Oldest first';render()});
+         list.before(sort);search.oninput=render;render()
+        }
+        async function detail(r){
+         cleanup();const stamp=gen;
+         const head=el('header',atlas);button(head,'‹ Tracks',tracks);el('b',head).textContent='Trip summary';
+         const body=el('div',atlas);body.className='library';body.textContent='Loading…';
+         let lines=[],stored=[];
+         try{
+         if(r.sampleCount){stored=await samples(profile,r.token);lines=paths(stored,-Infinity,Infinity)}
+         else lines=(r.paths||[]).map(decodePath).filter(p=>p.length>1)
+         }catch{}
+         if(stamp!==gen)return;
+         body.replaceChildren();
+         const values=details(r,stored.zpMetrics),canvas=el('canvas',body);canvas.className='poster';
+         let story=false;const draw=()=>poster(canvas,r,lines,values,story);draw();
+         canvas.setAttribute('aria-label',driveName(r.start)+' '+values.map(v=>v.join(' ')).join(', '));
+         const shape=button(head,'Story',()=>{story=!story;shape.textContent=story?'Standard':'Story';draw()});
+         if(lines.length)button(body,'Interactive map',()=>{
+         cleanup();const bar=el('header',atlas);button(bar,'‹ Summary',()=>detail(r));el('b',bar).textContent=driveName(r.start);
+         const G=window.google?.maps;
+         if(!G?.Map){el('p',atlas).textContent='Map unavailable';return}
+         const map=new G.Map(el('section',atlas),{gestureHandling:'greedy',zoom:14,center:lines[0][0],maxZoom:20,streetViewControl:false});
+         const bounds=new G.LatLngBounds();
+         for(const path of lines){
+         for(const p of path)bounds.extend(p);
+         overlays.push(new G.Polyline({map,path,strokeColor:'#126aff',strokeWeight:6}))
+         }
+         for(const [p,color] of [[lines[0][0],'#20c572'],[lines.at(-1).at(-1),'#ee433f']])overlays.push(new G.Marker({map,position:p,icon:{path:G.SymbolPath.CIRCLE,fillColor:color,fillOpacity:1,scale:8,strokeColor:'white',strokeWeight:2}}));
+         map.fitBounds(bounds,42);el('footer',atlas).textContent=values.slice(0,3).map(v=>v[1]).join(' · ')
+         });
+         el('small',body).textContent='Full trip · Estimated elevation change. A dash means no data.';
+         button(body,'Share image',()=>window.webkit.messageHandlers.shareTrack.postMessage(canvas.toDataURL('image/png').split(',')[1])).className='share';
+         el('small',body).textContent='The image includes the trip shape, date and time.'
+        }
+        const libraryButton=button(ranges,'Tracks',tracks);view.before(libraryButton);
+        
         })();
         """#
         config.userContentController.addUserScript(WKUserScript(source: trackingUI, injectionTime: .atDocumentEnd, forMainFrameOnly: true))
@@ -541,6 +704,7 @@ final class Navigator: NSObject, ObservableObject, WKNavigationDelegate, WKUIDel
         NotificationCenter.default.addObserver(self, selector: #selector(routeSceneDisconnected(_:)), name: UIScene.didDisconnectNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(terminateNavigation(_:)), name: UIApplication.willTerminateNotification, object: nil)
         recorder.owner = self
+        config.userContentController.add(WeakHandler(self), name: "shareTrack")
         config.userContentController.add(WeakHandler(self), name: "tripGPS")
         compass.delegate = self
         web.navigationDelegate = self
@@ -666,6 +830,13 @@ final class WeakHandler: NSObject, WKScriptMessageHandler {
     init(_ model: Navigator) { self.model = model }
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
         guard message.frameInfo.isMainFrame, message.frameInfo.securityOrigin.host == Navigator.home.host else { return }
+        if message.name == "shareTrack" {
+            guard let payload = message.body as? String, payload.utf8.count < 6000000,
+                  let data = Data(base64Encoded:payload), let image = UIImage(data:data),
+                  image.size.width == 1080, [1200,1920].contains(Int(image.size.height)) else { return }
+            model?.shareCard = TrackCard(image:image)
+            return
+        }
         if message.name == "tripGPS" {
             if let msg = message.body as? [String:String] { model?.recorder.command(msg) }
             return
