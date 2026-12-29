@@ -9,6 +9,8 @@ permissions:
 concurrency: zonepilot-beta
 jobs:
   beta:
+    env:
+      CARPLAY_ENABLED: ${{ vars.ZONEPILOT_CARPLAY_APPROVED }}
     if: github.repository == 'Cybertug/Cybertug' && github.ref == 'refs/heads/main'
     runs-on: macos-15
     timeout-minutes: 20
@@ -331,7 +333,23 @@ jobs:
           xcodebuild -version
           xcrun --sdk iphoneos --show-sdk-version
           HOMEBREW_NO_AUTO_UPDATE=1 brew install xcodegen
+          # Enable only after Apple grants navigation and a matching profile is issued.
+          if [[ "$CARPLAY_ENABLED" == "true" ]]; then
+            python3 - <<'PY'
+          import pathlib,plistlib
+          y=pathlib.Path('project.yml')
+          y.write_text(y.read_text().replace('com.apple.developer.applesignin: [Default]', 'com.apple.developer.applesignin: [Default]\n        com.apple.developer.carplay-maps: true'))
+          f=pathlib.Path('GoogleInfo.plist')
+          info=plistlib.loads(f.read_bytes())
+          scenes=info.setdefault('UIApplicationSceneManifest',{})
+          scenes['UIApplicationSupportsMultipleScenes']=True
+          scenes.setdefault('UISceneConfigurations',{})['CPTemplateApplicationSceneSessionRoleApplication']=[{'UISceneConfigurationName':'ZonePilot CarPlay','UISceneClassName':'CPTemplateApplicationScene','UISceneDelegateClassName':'ZoneGPS.PilotCarPlay'}]
+          f.write_bytes(plistlib.dumps(info))
+          PY
+          fi
           xcodegen generate
+          grep -Fq 'CPNavigationSession' GPS/PilotCarPlay.swift
+          grep -Fq 'name: "carRoute"' GPS/ZoneGPS.swift
           test -s GPS/Assets.xcassets/ZonePilotLogo.imageset/Contents.json
           xcodebuild -quiet -project ZoneGPS.xcodeproj -scheme ZoneGPS -configuration Release -destination 'generic/platform=iOS' -archivePath "$RUNNER_TEMP/GPS.xcarchive" archive DEVELOPMENT_TEAM=SYVX25W6LQ CURRENT_PROJECT_VERSION="$GITHUB_RUN_NUMBER" CODE_SIGNING_ALLOWED=NO
           app="$RUNNER_TEMP/GPS.xcarchive/Products/Applications/ZoneGPS.app"
