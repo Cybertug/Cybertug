@@ -170,6 +170,13 @@ struct Dashboard: View {
             if Navigator.googleEnabled { _ = GIDSignIn.sharedInstance.handle(url) }
         }
         .onChange(of: phase) { model.setActive($0 == .active) }
+        .sheet(isPresented: $model.pickPlace) {
+            PlaceContactPicker { name, address in
+                model.pickPlace = false
+                guard !address.isEmpty, model.web.url?.host == Navigator.home.host else { return }
+                model.web.callAsyncJavaScript("window.zpPickedPlace?.(name,address)",arguments:["name":name,"address":address],in:nil,in:.page,completionHandler:nil)
+            }
+        }
         .sheet(item: $model.shareCard) { card in
             TrackShareView(image:card.image)
         }
@@ -227,6 +234,7 @@ private final class PilotWebView: WKWebView {
 @MainActor
 final class Navigator: NSObject, ObservableObject, WKNavigationDelegate, WKUIDelegate, @preconcurrency CLLocationManagerDelegate {
     static let home = URL(string: "https://school-zone-gps.luciano-barrios.workers.dev/")!
+    @Published var pickPlace = false
     @Published var shareCard: TrackCard?
     @Published var info = false
     @Published var mapSheet: MapSheet?
@@ -265,6 +273,7 @@ final class Navigator: NSObject, ObservableObject, WKNavigationDelegate, WKUIDel
     override init() {
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .default()
+        config.userContentController.addUserScript(WKUserScript(source: PilotPlaces.script, injectionTime: .atDocumentEnd, forMainFrameOnly: true))
         let trackingUI = #"""
         (()=>{
         'use strict';
@@ -314,6 +323,7 @@ final class Navigator: NSObject, ObservableObject, WKNavigationDelegate, WKUIDel
         if($('sum'))new MutationObserver(paint).observe($('sum'),{attributes:true,attributeFilter:['style','hidden','class']});
         window.zpLiveTrail=(id,offset,points,meters,speed,alt,time,isPaused)=>{
          paused=isPaused;
+         window.zpPlacesProfile?.(id);
          if(profile!==id){profile=id;trace=[];layer?.clearLayers();painted=0;closeAtlas();refresh()}
          if(!offset){trace=[];if(painted)layer?.clearLayers();painted=0}
          if(offset!==trace.length)return false;
@@ -705,6 +715,7 @@ final class Navigator: NSObject, ObservableObject, WKNavigationDelegate, WKUIDel
         NotificationCenter.default.addObserver(self, selector: #selector(terminateNavigation(_:)), name: UIApplication.willTerminateNotification, object: nil)
         recorder.owner = self
         config.userContentController.add(WeakHandler(self), name: "shareTrack")
+        config.userContentController.add(WeakHandler(self), name: "placeContact")
         config.userContentController.add(WeakHandler(self), name: "tripGPS")
         compass.delegate = self
         web.navigationDelegate = self
@@ -837,8 +848,22 @@ final class WeakHandler: NSObject, WKScriptMessageHandler {
             model?.shareCard = TrackCard(image:image)
             return
         }
+        if message.name == "placeContact" {
+            switch message.body as? String {
+            case "pick": model?.pickPlace = true
+            case "air": UIApplication.shared.open(URL(string:"https://www.airnow.gov/")!)
+            case "fire": UIApplication.shared.open(URL(string:"https://fire.airnow.gov/")!)
+            default: break
+            }
+            return
+        }
         if message.name == "tripGPS" {
-            if let msg = message.body as? [String:String] { model?.recorder.command(msg) }
+            if let msg = message.body as? [String:String] {
+                if let id = msg["profile"], !id.isEmpty, id.count <= 256 {
+                    model?.web.callAsyncJavaScript("window.zpPlacesProfile?.(id)", arguments:["id":id], in:nil, in:.page, completionHandler:nil)
+                }
+                model?.recorder.command(msg)
+            }
             return
         }
         if message.name == "voiceNav" {
@@ -1048,14 +1073,14 @@ struct PilotFlow: View {
     @ViewBuilder var deletion: some View {
         if model.screen == "erased" {
             title("Your local data was deleted")
-            Text("This profile’s trips, tracks and mileage are gone. Trip recording is off.")
+            Text("This profile’s places, trips, tracks and mileage are gone. Trip recording is off.")
             Text("You can keep using the map without an account. Your signed agreement is separate.").foregroundStyle(.secondary)
             Spacer()
             Button("Done") { close() }.buttonStyle(PilotCTA())
         } else {
             heading("Delete account and data",back:"settings")
             Text("This permanently deletes the following data for \(model.label.isEmpty ? "the guest profile" : model.label) on this \(device).")
-            PilotItems(lines:["All trips, GPS tracks and mileage for this profile","Your local ZonePilot profile and saved sign-in on this device"])
+            PilotItems(lines:["All saved places, trips, GPS tracks and mileage for this profile","Your local ZonePilot profile and saved sign-in on this device"])
             Text("Your Apple or Google account is not deleted. Map providers may keep request logs under their own rules.").foregroundStyle(.secondary)
             Text("The signed agreement is shared across profiles. Tallor keeps the server copy for five years. To request removal, contact support.")
             Link("Request agreement deletion",destination:URL(string:"mailto:admin@tallortech.com?subject=ZonePilot%20agreement%20deletion")!).foregroundColor(accent)
