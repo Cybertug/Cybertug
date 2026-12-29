@@ -15,6 +15,10 @@ private struct ExitRouteButton: View {
 }
 
 @main
+struct ZoneWidgets: WidgetBundle {
+    var body: some Widget { RouteWidget(); DriveWidget() }
+}
+
 struct RouteWidget: Widget {
     var body: some WidgetConfiguration {
         ActivityConfiguration(for: RouteAttributes.self) { context in
@@ -70,6 +74,59 @@ struct RouteWidget: Widget {
                 }.lineLimit(1).monospacedDigit()
             } minimal: {
                 Image(systemName: ctx.isStale ? "location.slash" : ctx.state.symbol).font(.system(size: 19, weight: .bold)).foregroundStyle(.mint)
+            }
+        }
+    }
+}
+
+struct DriveWidget: Widget {
+    @ViewBuilder private func panel(_ ctx: ActivityViewContext<DriveAttributes>) -> some View {
+        let s = ctx.state
+        VStack(spacing: 12) {
+            HStack {
+                Image(systemName: "car.fill").foregroundStyle(.yellow)
+                Text(s.paused ? "Trip paused" : ctx.isStale ? "Check GPS" : "Recording trip").font(.headline)
+                Spacer()
+                if #available(iOS 17.0, *) {
+                    Button(intent: DriveAction(ctx.attributes.session,s.paused ? "resume" : "pause")) {
+                        Image(systemName:s.paused ? "play.fill" : "pause.fill").frame(width:28,height:30)
+                    }.buttonStyle(.bordered).tint(.yellow).accessibilityLabel(s.paused ? "Resume" : "Pause")
+                    Button(intent: DriveAction(ctx.attributes.session,"stop")) {
+                        Image(systemName:"stop.fill").frame(width:28,height:30)
+                    }.buttonStyle(.borderedProminent).tint(.red).accessibilityLabel("Stop and save")
+                }
+            }
+            HStack(spacing:4) {
+                VStack(alignment:.leading) {
+                    Text("TIME").font(.caption2).foregroundStyle(.yellow)
+                    if s.paused || ctx.isStale {
+                        Text(String(format:"%d:%02d:%02d",s.elapsed/3600,s.elapsed/60%60,s.elapsed%60))
+                    } else { Text(s.start,style:.timer) }
+                }.frame(maxWidth:.infinity,alignment:.leading)
+                metric("DISTANCE",s.miles)
+                metric("ALTITUDE",ctx.isStale ? "—" : s.altitude)
+                metric("SPEED",ctx.isStale || s.paused ? "—" : s.speed)
+            }.font(.body.bold()).monospacedDigit().lineLimit(1).minimumScaleFactor(0.65)
+        }.foregroundStyle(.white)
+    }
+    private func metric(_ label:String,_ value:String) -> some View {
+        VStack(alignment:.leading) {
+            Text(label).font(.caption2).foregroundStyle(.yellow)
+            Text(value)
+        }.frame(maxWidth:.infinity,alignment:.leading)
+    }
+    var body: some WidgetConfiguration {
+        ActivityConfiguration(for: DriveAttributes.self) { ctx in
+            panel(ctx).padding(16).activityBackgroundTint(Color(red:0.06,green:0.10,blue:0.15))
+        } dynamicIsland: { ctx in
+            DynamicIsland {
+                DynamicIslandExpandedRegion(.bottom) { panel(ctx) }
+            } compactLeading: {
+                Image(systemName: ctx.state.paused ? "pause.fill" : "car.fill").foregroundStyle(.yellow)
+            } compactTrailing: {
+                Text(ctx.state.miles).font(.caption.bold()).minimumScaleFactor(0.7)
+            } minimal: {
+                Image(systemName:"car.fill").foregroundStyle(.yellow)
             }
         }
     }
