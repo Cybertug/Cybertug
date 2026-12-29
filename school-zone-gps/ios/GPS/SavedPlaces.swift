@@ -45,6 +45,15 @@ style.textContent=`
 #zpBook svg{display:block;margin:auto;color:var(--acc)}
 body.navMode #zpBook,body:has(#prog[style*="block"]) #zpBook,body:has(#st.err:not(:empty)) #zpBook{display:none}
 .zpPane[open]{position:fixed;inset:auto 0 0;margin:auto;max-width:610px;width:100%;border:0;border-radius:26px 26px 0 0;max-height:calc(95dvh - var(--top,0px));overflow:auto;padding:18px 18px calc(20px + var(--bottom,0px));text-align:left}
+body.zpMergedControls .top #settings{display:none!important}
+body.zpMergedControls .top #d{flex:1;min-width:0}
+.zpPane .sections{display:flex;gap:4px;background:var(--soft);padding:4px;border-radius:16px;margin:4px 0 18px}
+.zpPane .sections button{flex:1;color:var(--mut);font-size:14px;min-height:40px;white-space:nowrap;padding:4px}
+.zpPane .sections button[aria-pressed=true]{background:var(--bg);color:var(--acc);box-shadow:0 1px 5px #0002;border-radius:12px}
+.zpPane .sections button:disabled{opacity:.55}
+.zpPane button.switch .routeCopy{text-align:left;flex:1;min-width:0;padding-right:10px}
+.zpPane button.switch:after{flex-shrink:0}
+.zpPane button.goSettings{display:flex;justify-content:space-between;width:100%;align-items:center;margin:12px 0}
 .zpPane::backdrop{background:#0006}
 .zpPane .zpRow{display:flex;align-items:center;gap:8px;justify-content:space-between;margin-bottom:8px}
 .zpPane h2{font-size:21px;margin:0}.zpPane h3{font-size:16px;margin:18px 0 10px}
@@ -188,8 +197,44 @@ function icon(type){
  const bg=sat?'#74855c':terrain?'#9aaa86':'#c7dfd8',fill=sat?'#c6b397':terrain?'#768c64':'#95cfeb';
  return '<svg viewBox="0 0 72 72" aria-hidden="true"><rect width="72" height="72" fill="'+bg+'"/><path d="M0 40 Q24 56 35 17 T74 0V-5H0" fill="'+fill+'"/><path d="M-4 22L76 60M10 75Q48 40 38 -5" stroke="white" fill="none" stroke-width="11"/><path d="M-4 22L76 60M10 75Q48 40 38 -5" fill="none" stroke="'+(road?'#d43934':bus?'#4265dd':type==='Biking'?'#16894a':sat?'#666b71':'#8ca4bb')+'" stroke-width="6"/>'+(road?'<path d="M0 24L35 41" stroke="#ffb72e" stroke-width="6"/>':bus?'<rect x="19" y="23" width="24" height="24" rx="5" fill="#126ad3"/><text x="31" y="41" text-anchor="middle" fill="white" font-size="17">M</text>':type==='Street View'?'<circle cx="37" cy="22" r="9" fill="#ffae12"/><rect x="30" y="33" width="14" height="25" rx="5" fill="#ffae12"/>':sat?'<path d="M6 8h16v11H6zM50 22h14v12H50zM10 45h10v12H10z" fill="#d7c4ab" stroke="#525441"/>':'')+'</svg>'
 }
+function sections(route){
+ const locked=document.body.classList.contains('navMode');
+ pane('Map & routes');
+ const tabs=add(dialog,'div','','sections');
+ const maps=btn(tabs,'Map Modes',modes);
+ const routes=btn(tabs,'Route options',routeOptions);
+ maps.setAttribute('aria-pressed',String(!route));
+ routes.setAttribute('aria-pressed',String(route));
+ routes.disabled=locked;
+ if(locked)add(dialog,'small','End navigation to change route options.');
+}
+function routeOptions(){
+ if(document.body.classList.contains('navMode'))return modes();
+ sections(true);
+ for(const [id,name,description] of [
+  ['avoid','Avoid schools','1,000 ft around mapped points'],
+  ['avoidFreeways','Avoid freeways','When another route is possible'],
+  ['avoidTolls','Avoid tolls','When another route is possible'],
+  ['restricted','Other locations','Alerts only. The route does not change.']
+ ]){
+  const control=$(id);
+  if(!control)continue;
+  const button=btn(dialog,'',()=>{
+   if(document.body.classList.contains('navMode'))return modes();
+   window.zpSetOption(id,!control.checked);
+   button.setAttribute('aria-checked',String(control.checked));
+   button.setAttribute('aria-pressed',String(control.checked))
+  },'switch');
+  const copy=add(button,'span',name,'routeCopy');add(copy,'small',description);
+  button.setAttribute('role','switch');button.setAttribute('aria-checked',String(control.checked));
+  button.setAttribute('aria-pressed',String(control.checked))
+ }
+ const link=btn(dialog,'Settings',()=>{dialog.close();window.zpShowSettings()},'goSettings');add(link,'span','›');
+ add(dialog,'small','Florida only. Circles use mapped school points, not property lines, and may miss locations. Routes do not establish legal clearance.');
+ add(dialog,'small','Data: NCES public 2025–26, private 2023–24.')
+}
 function modes(){
- pane('Map Modes');
+ sections(false);
  const grid=add(dialog,'div','','tiles');
  function tile(parent,name,selected,fn){
  const b=btn(parent,name,fn);b.insertAdjacentHTML('afterbegin',icon(name));b.setAttribute('aria-pressed',String(selected))
@@ -231,6 +276,9 @@ function setup(){
  }
  }catch{}
  toggle.onclick=modes;
+ toggle.setAttribute('aria-label','Map modes and route options');
+ toggle.setAttribute('title','Map & routes');
+ document.body.classList.add('zpMergedControls');
  const night=window.paintNight;
  if(night)window.paintNight=function(...args){const result=night.apply(this,args);gm=activeMap();apply();return result};
  apply();return true
