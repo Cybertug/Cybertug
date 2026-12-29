@@ -80,12 +80,17 @@ struct RouteWidget: Widget {
 }
 
 struct DriveWidget: Widget {
+    private func title(_ date: Date) -> String {
+        let clock = Calendar.current.component(.hour, from:date)
+        let period = clock < 6 || clock >= 20 ? "Night" : clock < 12 ? "Morning" : clock < 17 ? "Afternoon" : "Evening"
+        return date.formatted(.dateTime.weekday(.wide).locale(Locale(identifier:"en_US"))) + " " + period + " Drive"
+    }
     @ViewBuilder private func panel(_ ctx: ActivityViewContext<DriveAttributes>) -> some View {
         let s = ctx.state
         VStack(spacing: 12) {
             HStack {
                 Image(systemName: "car.fill").foregroundStyle(.yellow)
-                Text(s.paused ? "Trip paused" : ctx.isStale ? "Check GPS" : "Recording trip").font(.headline)
+                Text(s.paused ? "Trip paused" : ctx.isStale ? "Check GPS" : title(s.start)).font(.headline).lineLimit(2).minimumScaleFactor(0.8)
                 Spacer()
                 if #available(iOS 17.0, *) {
                     Button(intent: DriveAction(ctx.attributes.session,s.paused ? "resume" : "pause")) {
