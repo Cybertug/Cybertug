@@ -36,8 +36,14 @@ jobs:
           def get(path):
               req=urllib.request.Request('https://api.appstoreconnect.apple.com/v1/'+path,headers={'Authorization':'Bearer '+token})
               with urllib.request.urlopen(req,timeout=20) as res: return json.load(res)['data']
-          for attempt in range(18):
-              matches=get('builds?filter%5Bapp%5D=6852443218&filter%5Bversion%5D=34&sort=-uploadedDate&limit=1')
+          try:
+              uploads=get('apps/6852443218/buildUploads?limit=10')
+              print('Upload status', [(v['attributes'].get('cfBundleVersion'),v['attributes'].get('state')) for v in uploads if v['attributes'].get('cfBundleVersion')=='34'])
+          except Exception as e: print('Upload query',str(e)[:80])
+          for attempt in range(3):
+              recent=get('builds?filter%5Bapp%5D=6852443218&sort=-uploadedDate&limit=5')
+              print('Recent',[(v['attributes']['version'],v['attributes']['processingState']) for v in recent])
+              matches=[v for v in recent if v['attributes']['version']=='34']
               if not matches:
                   print("Waiting for Apple processing of build 34", flush=True)
                   time.sleep(20)
