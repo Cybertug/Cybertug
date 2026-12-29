@@ -41,12 +41,25 @@ final class RouteSession: NSObject, @preconcurrency CLLocationManagerDelegate {
 
     var sessionID: String? { card?.attributes.sessionID }
 
+    private static let dismissals = DispatchGroup()
+
+    // Only wait on process termination. Normal exits and app switches never block.
+    static func finishBeforeTermination() {
+        _ = dismissals.wait(timeout: .now() + .milliseconds(750))
+    }
+
     static func clearOrphans(including current: Activity<RouteAttributes>? = nil) {
         // Snapshot before scheduling so a newly started route is never ended.
         var pending = Activity<RouteAttributes>.activities
         if let current, !pending.contains(where: { $0.id == current.id }) { pending.append(current) }
         for old in pending {
-            Task { await old.end(nil, dismissalPolicy: .immediate) }
+            let group = dismissals
+            group.enter()
+            // A task inherited from MainActor can be stranded on the last run loop.
+            Task.detached(priority: .userInitiated) {
+                defer { group.leave() }
+                await old.end(nil, dismissalPolicy: .immediate)
+            }
         }
     }
 
@@ -65,7 +78,7 @@ final class RouteSession: NSObject, @preconcurrency CLLocationManagerDelegate {
         if card == nil {
             let state = RouteAttributes.ContentState(instruction: "Finding your position", symbol: "location.fill", distance: "GPS", eta: nil, remaining: "")
             do {
-                let activity = try Activity.request(attributes: RouteAttributes(), content: ActivityContent(state: state, staleDate: Date().addingTimeInterval(45)), pushType: nil)
+                let activity = try Activity.request(attributes: RouteAttributes(), content: ActivityContent(state: state, staleDate: Date().addingTimeInterval(20)), pushType: nil)
                 card = activity
                 started = Date()
                 monitor = Task { [weak self] in
@@ -152,7 +165,7 @@ final class RouteSession: NSObject, @preconcurrency CLLocationManagerDelegate {
         guard lastAction != state.instruction || Date().timeIntervalSince(lastSent) >= 5 else { return }
         lastAction = state.instruction
         lastSent = Date()
-        let content = ActivityContent(state: state, staleDate: Date().addingTimeInterval(40))
+        let content = ActivityContent(state: state, staleDate: Date().addingTimeInterval(20))
         Task { await activity.update(content) }
     }
 }
