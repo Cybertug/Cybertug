@@ -189,8 +189,10 @@ private final class PilotWebView: WKWebView {
         super.safeAreaInsetsDidChange()
         syncInsets()
     }
+    private(set) var routeSceneID: String?
     override func didMoveToWindow() {
         super.didMoveToWindow()
+        if let scene = window?.windowScene { routeSceneID = scene.session.persistentIdentifier }
         syncInsets()
     }
     func syncInsets() {
@@ -345,7 +347,8 @@ final class Navigator: NSObject, ObservableObject, WKNavigationDelegate, WKUIDel
         web = PilotWebView(frame: .zero, configuration: config)
         super.init()
         NotificationCenter.default.addObserver(self, selector: #selector(exitFromBanner(_:)), name: .zonePilotEndRoute, object: nil)
-        NotificationCenter.default.addObserver(self, selector: #selector(terminateNavigation), name: UIApplication.willTerminateNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(routeSceneDisconnected(_:)), name: UIScene.didDisconnectNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(terminateNavigation(_:)), name: UIApplication.willTerminateNotification, object: nil)
         recorder.owner = self
         config.userContentController.add(WeakHandler(self), name: "tripGPS")
         compass.delegate = self
@@ -369,8 +372,16 @@ final class Navigator: NSObject, ObservableObject, WKNavigationDelegate, WKUIDel
         setFollowing(false)
         web.evaluateJavaScript("document.getElementById('exit')?.click()", completionHandler: nil)
     }
-    @objc private func terminateNavigation() {
+    @objc private func routeSceneDisconnected(_ notification: Notification) {
+        guard let scene = notification.object as? UIWindowScene,
+              scene.session.persistentIdentifier == (web as? PilotWebView)?.routeSceneID else { return }
+        // Switching apps backgrounds the scene, keeping the current route intact.
         setFollowing(false)
+        web.evaluateJavaScript("document.getElementById('exit')?.click()", completionHandler: nil)
+    }
+    @objc private func terminateNavigation(_ notification: Notification) {
+        setFollowing(false)
+        if #available(iOS 16.2, *) { RouteSession.finishBeforeTermination() }
     }
     func open() {
         guard !recording || problem != nil else { return }
