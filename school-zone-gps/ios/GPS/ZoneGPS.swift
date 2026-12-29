@@ -313,7 +313,7 @@ final class Navigator: NSObject, ObservableObject, WKNavigationDelegate, WKUIDel
          layer.clearLayers();
          let segment=[],prev;
          function draw(){
-          if(segment.length>1)for(const [color,weight] of [['#fff',8],['#126aff',5]])window.L.polyline(segment,{color,weight,opacity:1,lineCap:'round',lineJoin:'round'}).addTo(layer);
+          if(segment.length>1)for(const [color,weight] of [['#fff',8],['#64748b',5]])window.L.polyline(segment,{color,weight,opacity:1,lineCap:'round',lineJoin:'round'}).addTo(layer);
           segment=[];
          }
          for(const [t,x,y] of trace){if(t-prev>30000)draw();segment.push([y,x]);prev=t}
@@ -331,7 +331,7 @@ final class Navigator: NSObject, ObservableObject, WKNavigationDelegate, WKUIDel
          reading=time;
          if(trace.length){
          const sec=Math.max(0,Math.floor((time-trace[0][0])/1000));
-         fields[0].textContent=Math.floor(sec/3600)+':'+pad(Math.floor(sec/60)%60)+':'+pad(sec%60);
+         fields[0].textContent=(sec>=3600?Math.floor(sec/3600)+':':'')+pad(Math.floor(sec/60)%60)+':'+pad(sec%60);
          fields[1].textContent=miles(meters);
          fields[2].textContent=alt===-99999?'—':Math.round(alt*3.28084)+' ft';
          fields[3].textContent=speed<0?'—':(speed*2.23694).toFixed(1)+' mph';
@@ -722,6 +722,8 @@ final class Navigator: NSObject, ObservableObject, WKNavigationDelegate, WKUIDel
         config.userContentController.add(WeakHandler(self), name: "shareTrack")
         config.userContentController.add(WeakHandler(self), name: "placeContact")
         config.userContentController.add(WeakHandler(self), name: "tripGPS")
+        PilotCarPlay.phone = web
+        config.userContentController.add(WeakHandler(self), name: "carRoute")
         compass.delegate = self
         web.navigationDelegate = self
         web.uiDelegate = self
@@ -804,6 +806,7 @@ final class Navigator: NSObject, ObservableObject, WKNavigationDelegate, WKUIDel
     }
     func setFollowing(_ value: Bool) {
         if !value {
+            PilotCarPlay.connected?.receive(["end":true])
             TurnSpeaker.shared.configure(false)
             if #available(iOS 16.2, *) {
                 if let session = live as? RouteSession { session.stop() }
@@ -846,6 +849,10 @@ final class WeakHandler: NSObject, WKScriptMessageHandler {
     init(_ model: Navigator) { self.model = model }
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
         guard message.frameInfo.isMainFrame, message.frameInfo.securityOrigin.host == Navigator.home.host else { return }
+        if message.name == "carRoute" {
+            if let state = message.body as? [String:Any] { PilotCarPlay.connected?.receive(state) }
+            return
+        }
         if message.name == "shareTrack" {
             guard let payload = message.body as? String, payload.utf8.count < 6000000,
                   let data = Data(base64Encoded:payload), let image = UIImage(data:data),
