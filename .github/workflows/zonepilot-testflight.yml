@@ -64,6 +64,71 @@ jobs:
             grep -Fq "$feature" "$RUNNER_TEMP/zonepilot.html"
           done
           grep -Fq 'zpImportSamples' "$RUNNER_TEMP/zonepilot.html"
+      - name: Check places, school visibility and map modes
+        run: |
+          set -euo pipefail
+          grep -Fq 'window.pilotPreview=' "$RUNNER_TEMP/zonepilot.html"
+          grep -Fq "fillColor:'#EA4335'" "$RUNNER_TEMP/zonepilot.html"
+          sed -n '/^    static let script = #"""/,/^"""#/p' GPS/SavedPlaces.swift | sed '1d;$d' > places.js
+          cat > places.test.cjs <<'JS'
+          const assert=require('node:assert/strict');
+          const data=new Map(),ids=new Map(),doc={};
+          class Node {
+           constructor(tag){this.tag=tag;this.style={};this.classes={};this.classList={contains:()=>false};this.children=[];this.value='';this.events={}}
+           append(n){this.children.push(n)}
+           setAttribute(k,v){this[k]=v}
+           insertAdjacentHTML(){}
+           addEventListener(k,f){this.events[k]=f}
+           blur(){}
+           close(){this.open=false}
+           showModal(){this.open=true}
+           replaceChildren(){this.children=[]}
+           getClientRects(){return []}
+           click(){this.onclick?.({currentTarget:this})}
+          }
+          const document={head:new Node(),body:new Node(),getElementById:id=>{if(!ids.has(id))ids.set(id,new Node());return ids.get(id)},createElement:t=>new Node(t)};
+          const location={hostname:'school-zone-gps.luciano-barrios.workers.dev'};
+          const localStorage={setItem:(k,v)=>data.set(k,v),getItem:k=>data.get(k),removeItem:k=>data.delete(k)};
+          let drawn=0,route,cleared=0;
+          const L={geoJSON:()=>({addTo(){drawn++;return this}}),circle:()=>({addTo(){drawn++;return this}})};
+          const window={L,pilotPreview:(a,b)=>route=b},setInterval=()=>0;
+          require('node:vm').runInNewContext(require('fs').readFileSync('places.js','utf8'),{window,document,location,localStorage,setInterval,clearInterval});
+          const layer={clearLayers(){cleared++}},style={color:'#D93025',fillColor:'#EA4335'},avoid=document.getElementById('avoid');
+          avoid.checked=false;L.geoJSON({},{style}).addTo(layer);L.circle([],style).addTo(layer);assert.equal(drawn,0);
+          L.circle([],{color:'blue'}).addTo(layer);assert.equal(drawn,1);
+          avoid.checked=true;L.geoJSON({},{style}).addTo(layer);assert.equal(drawn,2);
+          avoid.checked=false;avoid.events.change();assert.equal(cleared,1);
+          window.zpPlacesProfile('test');
+          const [dlg,shelf,book]=document.body.children;
+          const find=(n,label)=>n.children?.find(x=>x.textContent===label)||n.children?.map(x=>find(x,label)).find(Boolean);
+          book.click();find(dlg,'+ Add place').click();
+          const fields=dlg.children.filter(n=>n.tag==='label').map(l=>l.children[0]);
+          fields[0].value='Sample Home';fields[1].value='123 Example Street';find(dlg,'Save').click();
+          find(dlg,'Sample Home').click();assert.equal(route,'123 Example Street');
+          window.zpPlacesProfile('other');book.click();assert(!find(dlg,'Sample Home'));
+          window.zpPlacesProfile('test');book.click();assert(find(dlg,'Sample Home'));
+          window.zpClearPlaces('test');assert(!data.size);
+          const gm={setMapTypeId(id){this.type=id},setTilt(d){this.angle=d}};
+          const buttons=[new Node(),new Node(),new Node(),new Node()];
+          buttons[3].getAttribute=()=>String(!!gm.flow);
+          buttons[3].onclick=()=>gm.flow=!gm.flow;
+          buttons[2].getAttribute=()=>'false';
+          document.getElementById('zpLayers').querySelectorAll=()=>buttons;
+          class Layer{setMap(map){this.map=map}}
+          L.layerGroup=()=>({push(){},clearLayers(){}});
+          L.polyline=()=>({addTo(g){g.push({getMap:()=>gm})}});
+          window.google={maps:{TransitLayer:Layer,BicyclingLayer:Layer}};
+          window.__SZ_MAP_MODE='google';window.__szMap={};
+          require('node:vm').runInNewContext(require('fs').readFileSync('places.js','utf8'),{window,document,location,localStorage,setInterval,clearInterval});
+          buttons[0].click();const menu=document.body.children[3];
+          find(menu,'Satellite').click();assert.equal(gm.type,'hybrid');
+          find(menu,'Labels').click();assert.equal(gm.type,'satellite');
+          find(menu,'Terrain').click();assert.equal(gm.type,'terrain');
+          find(menu,'Driving').click();assert(gm.flow);
+          find(menu,'3D tilt').click();assert.equal(gm.angle,50);
+          find(menu,'Explore').click();assert.equal(gm.flow,false);
+          JS
+          node places.test.cjs
       - name: Verify live trail and period calculations
         run: |
           python3 - <<'PY'
