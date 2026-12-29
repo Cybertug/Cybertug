@@ -13,9 +13,9 @@ jobs:
           python3 - <<'PY'
           import re
           page=open('page.html').read()
-          for line in page.splitlines():
-              if re.search(r'__szMap\s*=|__szMap\.|new G.Map\(|window\..*?=gm\b',line) and len(line)<400: print('MAP',line[:250])
           js=page.split('const journal=(()=>')[-1].split('</script>')[0]
-          for i,line in enumerate(js.splitlines()):
-              if re.search(r'log\b|\.track\b|\.samples\b|\.path\b|\.start\b|\.end\b|\.meters\b|\.points\b|indexedDB|localStorage|zpImport|function viewTrip|\.profile|\.uid|since|until|trackMap|tripCanvas',line) and not re.search('key|token|secret|credential|https:',line,re.I): print('UI',i,line[:400])
+          for i,l in enumerate(js.splitlines()):
+              if (i<66 or 108<=i<=137 or 295<=i<=309 or 390<=i<=406 or 426<=i<=443 or 'localStorage' in l or 'uid=' in l or 'trackKey' in l) and not re.search(r'https:|secret|credential|apiKey',l,re.I): print('J',i,l[:400])
+          for l in page.splitlines():
+              if re.search(r"L\.layerGroup|L\.polyline|window\.L\b|window\..*?=map\b|const map=|let map=|__szMap=api|id=\"since\"",l) and len(l)<500:print('M',l[:260])
           PY
