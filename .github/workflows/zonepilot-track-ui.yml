@@ -15,7 +15,7 @@ jobs:
           page=open('page.html').read()
           js=page.split('const journal=(()=>')[-1].split('</script>')[0]
           for i,l in enumerate(js.splitlines()):
-              if (i<66 or 108<=i<=137 or 295<=i<=309 or 390<=i<=406 or 426<=i<=443 or 'localStorage' in l or 'uid=' in l or 'trackKey' in l) and not re.search(r'https:|secret|credential|apiKey',l,re.I): print('J',i,l[:400])
+              if (65<=i<=88 or 443<=i<=481 or 'paths' in l or 'from.on' in l or 'to.on' in l) and not re.search(r'https:|secret|credential|apiKey',l,re.I): print('J',i,l[:400])
           for l in page.splitlines():
-              if re.search(r"L\.layerGroup|L\.polyline|window\.L\b|window\..*?=map\b|const map=|let map=|__szMap=api|id=\"since\"",l) and len(l)<500:print('M',l[:260])
+              if re.search(r"polyline:|polyline\(|function group\(|layerGroup:|setView\(|id=.since|id=.until",l):print('M',l[:260])
           PY
