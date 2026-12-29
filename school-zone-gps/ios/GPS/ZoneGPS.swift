@@ -620,6 +620,11 @@ final class Navigator: NSObject, ObservableObject, WKNavigationDelegate, WKUIDel
           for (const id of routeFields) state[id] = document.getElementById(id).checked;
           return state;
         };
+        window.zpShowSettings = () => {
+          if (!document.body.classList.contains('navMode')) {
+            window.webkit.messageHandlers.mapMenu.postMessage({...routeState(),panel:'preferences'});
+          }
+        };
         window.zpSetOption = (id, value) => {
           const control = document.getElementById(id);
           if (!control || document.body.classList.contains('navMode')) return false;
@@ -875,11 +880,12 @@ final class WeakHandler: NSObject, WKScriptMessageHandler {
             return
         }
         if message.name == "mapMenu" {
-            if let options = message.body as? [String:Any], options["panel"] as? String == "options",
+            if let options = message.body as? [String:Any], ["options","preferences"].contains(options["panel"] as? String ?? ""),
                let model, !model.following, !model.info {
                 model.appearanceChoice = options["appearance"] as? String ?? "system"
                 model.routeFlags = options.compactMapValues { $0 as? Bool }
-                model.mapSheet = .routes
+                if options["panel"] as? String == "preferences" { model.present("settings") }
+                else { model.mapSheet = .routes }
                 return
             }
             switch message.body as? String {
