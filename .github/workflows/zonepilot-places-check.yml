@@ -13,5 +13,5 @@ jobs:
           python3 - <<'PY'
           import re
           for i,l in enumerate(open('page.html')):
-              if re.search(r"schoolLayer|drawSchools|drawFloridaSchools|\bSD\b|\bDEST\b|\bresolve\(|\bbuild\(|\bselectPlace|\bchoosePlace|\bsetDestination|\bpilotPreview|\bid=.d.|\bds\b|\bavoid.\).on|\bavoid.\).addEvent|\bfunction search",l) and not re.search('key|token|secret|credential|https:|^#|^\\.',l,re.I): print('UI',i,l[:320].strip())
+              if re.search(r"\bgm\b|zpLayers|TrafficLayer|setMapTypeId|\bapi=|\bSD\b|sendTrack\(|\bfunction resolve|\bfunction choose|\bfunction pick|window.pilotErase|\bfunction suggest|\bfunction drawFlorida|schoolLayer|\bfunction drawSchools",l) and not re.search('key|token|secret|credential|https:|^#|^\\.',l,re.I): print('UI',i,l[:320].strip())
           PY
