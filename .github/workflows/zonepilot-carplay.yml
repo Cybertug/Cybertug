@@ -1,0 +1,42 @@
+name: ZonePilot CarPlay readiness
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/zonepilot-carplay.yml']
+  workflow_dispatch:
+permissions: {}
+jobs:
+  status:
+    if: github.repository == 'Cybertug/Cybertug' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 36
+    steps:
+      - name: Check Apple CarPlay capability for the ZonePilot identifier
+        env:
+          KEY_DATA: ${{ secrets.APPSTORE_API_PRIVATE_KEY }}
+          KEY_ID: ${{ vars.APPSTORE_API_KEY_ID }}
+          ISSUER: ${{ vars.APPSTORE_ISSUER_ID }}
+        run: |
+          set -eu
+          /usr/bin/python3 - <<'PY'
+          import os,time,base64,json,urllib.request
+          from cryptography.hazmat.primitives import serialization,hashes
+          from cryptography.hazmat.primitives.asymmetric import ec,utils
+          raw=os.environ.pop('KEY_DATA')
+          pem=raw.replace('\\n','\n').encode() if 'BEGIN PRIVATE KEY' in raw else base64.b64decode(raw)
+          key=serialization.load_pem_private_key(pem,password=None)
+          def encode(data):
+              return base64.urlsafe_b64encode(data).rstrip(b'=')
+          def part(obj):
+              return encode(json.dumps(obj,separators=(',',':')).encode())
+          def get(path):
+              now=int(time.time())
+              payload=part(dict(alg='ES256',kid=os.environ['KEY_ID'],typ='JWT'))+b'.'+part(dict(iss=os.environ['ISSUER'],iat=now,exp=now+300,aud='appstoreconnect-v1'))
+              r,s=utils.decode_dss_signature(key.sign(payload,ec.ECDSA(hashes.SHA256())))
+              token=(payload+b'.'+encode(r.to_bytes(32,'big')+s.to_bytes(32,'big'))).decode()
+              req=urllib.request.Request('https://api.appstoreconnect.apple.com/v1/'+path,headers={'Authorization':'Bearer '+token})
+              with urllib.request.urlopen(req,timeout=20) as res: return json.load(res)['data']
+          app=get('bundleIds?filter%5Bidentifier%5D=com.cybertug.schoolzonegps')[0]
+          caps=get('bundleIds/'+app['id']+'/bundleIdCapabilities?limit=200')
+          print('CarPlay capabilities:',[x['attributes']['capabilityType'] for x in caps if 'CARPLAY' in x['attributes']['capabilityType']])
+          PY
