@@ -9,7 +9,7 @@ jobs:
   status:
     if: github.repository == 'Cybertug/Cybertug' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    timeout-minutes: 37
+    timeout-minutes: 36
     steps:
       - name: Check the latest ZonePilot build against the internal tester group
         env:
@@ -36,10 +36,14 @@ jobs:
               token=(payload+b'.'+encode(r.to_bytes(32,'big')+s.to_bytes(32,'big'))).decode()
               req=urllib.request.Request('https://api.appstoreconnect.apple.com/v1/'+path,headers={'Authorization':'Bearer '+token})
               with urllib.request.urlopen(req,timeout=20) as res: return json.load(res)['data']
+          uploads=[]
           try:
               uploads=get('apps/6852443218/buildUploads?limit=10')
               print('Upload status', [(v['attributes'].get('cfBundleVersion'),v['attributes'].get('state')) for v in uploads if v['attributes'].get('cfBundleVersion')=='37'])
           except Exception as e: print('Upload query',str(e)[:80])
+          if uploads and any(v['attributes'].get('cfBundleVersion')=='37' and 'PROCESSING' in str(v['attributes'].get('state')) for v in uploads):
+              print('Build 37 is processing at Apple')
+              exit(0)
           for attempt in range(60):
               recent=get('builds?filter%5Bapp%5D=6852443218&sort=-uploadedDate&limit=5')
               print('Recent',[(v['attributes']['version'],v['attributes']['processingState']) for v in recent])
