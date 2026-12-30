@@ -1,0 +1,32 @@
+const assert=require('node:assert/strict');
+const js=require('node:fs').readFileSync('../web/navigation.js','utf8');
+new Function(js);
+const block=(a,b)=>js.slice(js.indexOf(a),js.indexOf(b,js.indexOf(a)));
+const window={L:{},__navFollowing:true},innerHeight=800,events=[],performance={now:()=>now};
+let now=0,frame,manualView=false,nav=null,coursePin=null,h=0,zoom=16,tilt=0;
+const requestAnimationFrame=f=>{assert(!frame);frame=f;return 1},cancelAnimationFrame=()=>frame=null;
+const gm={getZoom:()=>zoom,getTilt:()=>tilt,getHeading:()=>h,getRenderingType:()=>'VECTOR',moveCamera:f=>{zoom=f.zoom??zoom;tilt=f.tilt??tilt;h=f.heading??h;events[0][1]()}};
+const G={Marker:class{getIcon(){return this.icon}setIcon(i){this.icon=i}setPosition(p){this.p=p}}};
+eval(block('function arrow(course','  window.__enterNavVisual'));
+const fix=window.__updateNavCamera;
+fix(28,-82,359,15);assert(zoom>17.7&&tilt===38);
+let frames=0;now=1000;
+for(const gap of [1000,1400,750,1800,1000]){
+ fix(28+now/1e7,-82,1,15);
+ for(let t=16;t<gap;t+=16){
+  const y=nav.p.lat,f=frame;frame=null;f(now+t);
+  assert(nav.p.lat>y);assert(h<=2||h>=358);frames++
+ }
+ now+=gap
+}
+manualView=true;frame(now+1100);assert(!frame);
+manualView=false;fix(28.001,-82,1,20);assert.equal(nav.p.lat,28.001);
+const path=[];path.getLength=()=>path.length;
+window.google={maps:{LatLng:class{constructor(lat,lng){this.lat=lat;this.lng=lng}}}};
+const r={geometry:{coordinates:[[0,0],[1,0],[2,0],[3,0]]}},progressLines=[{path}],progressRoute=r;
+let progressIndex=1;
+const segment=(x,a,b,q)=>q.push(...x),syncRoadSigns=()=>{};
+const run=eval('('+block('function roadProgress(','function drawRoute(')+')');
+for(const x of [.1,.3,1.4,2.4])run(r,Math.ceil(x),[x,0],0,4);
+assert.deepEqual(path.map(p=>p.lng),[0,1,2,2.4]);
+console.log('Camera frames',frames);

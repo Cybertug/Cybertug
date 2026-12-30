@@ -94,13 +94,13 @@ jobs:
           let drawn=0,route,cleared=0;
           const L={geoJSON:()=>({addTo(){drawn++;return this}}),circle:()=>({addTo(){drawn++;return this}})};
           const window={L,pilotPreview:(a,b)=>route=b},setInterval=()=>0;
-          require('node:vm').runInNewContext(require('fs').readFileSync('places.js','utf8'),{window,document,location,localStorage,setInterval,clearInterval});
+          require('node:vm').runInNewContext(require('fs').readFileSync('places.js','utf8'),{window,document,location,localStorage,setInterval,clearInterval,clearTimeout:()=>{},setTimeout:f=>f(),AbortController});
           const layer={clearLayers(){cleared++}},style={color:'#D93025',fillColor:'#EA4335'},avoid=document.getElementById('avoid');
           avoid.checked=false;L.geoJSON({},{style}).addTo(layer);L.circle([],style).addTo(layer);assert.equal(drawn,0);
           L.circle([],{color:'blue'}).addTo(layer);assert.equal(drawn,1);
           avoid.checked=true;L.geoJSON({},{style}).addTo(layer);assert.equal(drawn,2);
           avoid.checked=false;avoid.events.change();assert.equal(cleared,1);
-          window.zpPlacesProfile('test');
+          const originalProfile=window.zpPlacesProfile;originalProfile('test');
           const [dlg,shelf,book]=document.body.children;
           const find=(n,label)=>n.children?.find(x=>x.textContent===label)||n.children?.map(x=>find(x,label)).find(Boolean);
           book.click();find(dlg,'+ Add place').click();
@@ -121,7 +121,7 @@ jobs:
           L.polyline=()=>({addTo(g){g.push({getMap:()=>gm})}});
           window.google={maps:{TransitLayer:Layer,BicyclingLayer:Layer}};
           window.__SZ_MAP_MODE='google';window.__szMap={};
-          require('node:vm').runInNewContext(require('fs').readFileSync('places.js','utf8'),{window,document,location,localStorage,setInterval,clearInterval});
+          require('node:vm').runInNewContext(require('fs').readFileSync('places.js','utf8'),{window,document,location,localStorage,setInterval,clearInterval,clearTimeout:()=>{},setTimeout:f=>f(),AbortController});
           buttons[0].click();const menu=document.body.children[3];
           assert(document.body.classes.zpMergedControls);
           window.zpSetOption=(id,value)=>{document.getElementById(id).checked=value;return true};
@@ -142,8 +142,22 @@ jobs:
           find(menu,'Driving').click();assert(gm.flow);
           find(menu,'3D tilt').click();assert.equal(gm.angle,50);
           find(menu,'Explore').click();assert.equal(gm.flow,false);
+          originalProfile('autocomplete');
+          window.zpPlaceSearch=async()=>[{name:'Example Shop',street:'123 Example Street',lat:28,lon:-82}];
+          window.zpPlaceResolve=async r=>r;
+          book.click();find(dlg,'+ Add place').click();
+          const address=dlg.children.filter(n=>n.tag==='label')[1].children[0];
+          address.isConnected=true;address.value='Example';address.oninput();
+          Promise.resolve().then(()=>Promise.resolve()).then(async()=>{
+           await find(dlg,'Example Shop').onclick();
+           find(dlg,'💼').click();find(dlg,'Save').click();
+           if(!data.size)throw Error(JSON.stringify(dlg.children.map(n=>[n.tag,n.textContent,n.children?.[0]?.value])));const [p]=JSON.parse(data.get('zonepilot.places.v1.autocomplete'));
+           assert.equal(p.lat,28);assert.equal(p.lon,-82);assert.equal(p.icon,'Work');assert.equal(p.name,'Example Shop');
+          });
           JS
           node places.test.cjs
+          node ../web/navigation.test.cjs
+          grep -Fq 'window.zpPlaceSearch=' "$RUNNER_TEMP/zonepilot.html"
       - name: Verify live trail and period calculations
         run: |
           python3 - <<'PY'

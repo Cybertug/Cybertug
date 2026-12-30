@@ -61,6 +61,7 @@ body.zpMergedControls .top #d{flex:1;min-width:0}
 .zpPane button.main{background:#ffd438;color:#142231;flex:1}
 .zpPane small,.zpQuick small{display:block;color:var(--mut);font:13px system-ui;margin:4px 0;overflow-wrap:anywhere}
 .zpPane input{font:16px system-ui;width:100%;padding:12px;background:var(--soft);color:var(--fg);border:1px solid #8995a566;border-radius:12px;box-sizing:border-box;margin:6px 0 16px}
+.zpPane button[aria-pressed=true]:has(small){box-shadow:inset 0 0 0 2px var(--acc)}
 .zpPane button.where{flex:1;text-align:left;color:var(--fg);overflow-wrap:anywhere}
 .zpQuick{position:fixed;z-index:1600;top:calc(var(--top,0px) + 70px);left:12px;right:12px;margin:auto;max-width:560px;display:flex;gap:5px;border-radius:20px;padding:9px;overflow:auto;box-shadow:0 4px 18px #0003}
 .zpQuick[hidden]{display:none}
@@ -103,16 +104,17 @@ function write(a){
 function use(p){
  if(document.body.classList.contains('navMode'))return;
  dialog.close();shelf.hidden=true;input.blur();$('ds').style.display='none';
- window.pilotPreview('Current location',p.address)
+ window.pilotPreview('Current location',p.address,p)
 }
 function matches(q){return places.filter(p=>norm(p.name+' '+p.address).includes(norm(q)))}
+const symbols={Home:'🏠',Work:'💼',Family:'❤️',Shopping:'🛒',Place:'📍'};
 function quick(){
  if(!owner||document.activeElement!==input)return;
  const list=matches(input.value);shelf.replaceChildren();shelf.hidden=!!input.value&&!list.length;
  for(const p of [null,...list]){
  const b=btn(shelf,'',()=>p?use(p):library());
  b.onpointerdown=e=>e.preventDefault();
- add(b,'b',p?p.name.slice(0,1).toUpperCase():'+');b.append(p?p.name:'Places');b.title=p?.address||'Saved places'
+ add(b,'b',p?(symbols[p.icon]||p.name.slice(0,1).toUpperCase()):'+');b.append(p?p.name:'Places');b.title=p?.address||'Saved places'
  }
 }
 input.addEventListener('focus',quick);input.addEventListener('input',quick);
@@ -126,11 +128,61 @@ function edit(old,name='',address=''){
  pane(old?'Edit place':'Save place');
  const field=(label,value,len)=>{const l=add(dialog,'label',label),f=add(l,'input');f.value=value;f.maxLength=len;return f};
  const n=field('Name',old?.name||name,80),a=field('Street address, city and state',old?.address||address,240);
- const note=add(dialog,'small','Saved on this device for this profile.');
+ a.placeholder='Search address or business';a.autocomplete='off';
+ const results=add(dialog,'div');results.style.cssText='max-height:26dvh;overflow:auto';
+ const note=add(dialog,'small','Select an address to confirm the map location.');
+ const icons=add(dialog,'div','','zpRow');icons.style.cssText='overflow:auto;gap:5px';
+ let kind=old?.icon||'Place',pin=old,seq=0,timer,request;
+ const iconsList=[];
+ function choose(k){
+  kind=k;
+  for(const [id,b] of iconsList)b.setAttribute('aria-pressed',String(k===id))
+ }
+ for(const [k,sym] of Object.entries(symbols)){
+  const b=btn(icons,sym,()=>{choose(k);if(!n.value.trim()&&['Home','Work'].includes(k))n.value=k});
+  b.setAttribute('aria-label',k);add(b,'small',k);iconsList.push([k,b])
+ }
+ choose(kind);
+ function search(){
+  pin=null;clearTimeout(timer);request?.abort();results.replaceChildren();
+  const id=++seq,q=a.value.trim(),valid=()=>id===seq&&dialog.open&&a.isConnected;
+  note.textContent='Select a suggestion before saving.';
+  if(q.length<3)return;
+  timer=setTimeout(async()=>{
+   if(!valid())return;
+   request=new AbortController();note.textContent='Searching…';
+   try{
+    const rows=await window.zpPlaceSearch(q,request.signal);
+    if(!valid())return;
+    note.textContent=rows.length?'Select a match.':'No match. Try adding the city or ZIP.';
+    for(const row of rows){
+     const b=btn(results,row.name||row.street,async()=>{
+      if(!valid())return;
+      const stamp=++seq;results.replaceChildren();note.textContent='Confirming address…';
+      try{
+       const found=await window.zpPlaceResolve(row);
+       if(stamp!==seq||!dialog.open||!a.isConnected)return;
+       if(!Number.isFinite(found.lat)||!Number.isFinite(found.lon))throw Error();
+       pin=found;a.value=found.label||row.street;
+       if(!n.value.trim())n.value=(row.name||a.value.split(',')[0]).slice(0,80);
+       note.textContent='Location selected. Check the address before saving.';a.blur()
+      }catch{if(stamp===seq)note.textContent='Could not confirm. Edit the address and try again.'}
+     },'where');
+     b.style.cssText='width:100%;margin:3px 0';if(row.name)add(b,'small',row.street)
+    }
+   }catch{if(valid())note.textContent='Search unavailable. Try again.'}
+  },280)
+ }
+ a.oninput=search;
+ a.onfocus=()=>{if(!pin&&a.value.trim().length>=3)search()};
+ if(address&&!old&&window.zpPlaceSearch)search();
  const row=add(dialog,'div','','zpRow');btn(row,'Cancel',library);
  btn(row,'Save',()=>{
  const p={name:n.value.trim(),address:a.value.trim().replace(/\s+/g,' ')};
  if(!p.name||!p.address){note.textContent='Enter a name and address.';return}
+ p.icon=kind;
+ if(Number.isFinite(pin?.lat)&&Number.isFinite(pin?.lon)){p.lat=pin.lat;p.lon=pin.lon}
+ else if(window.zpPlaceSearch&&(!old||old.address!==p.address)){note.textContent='Select a matching address to save.';a.focus();return}
  if(places.some(v=>v!==old&&norm(v.name)===norm(p.name))){note.textContent='Choose a different name.';return}
  write([p,...places.filter(v=>v!==old)])
  },'main');
@@ -147,7 +199,7 @@ function library(){
  add(dialog,'h3','Saved places');
  if(!places.length)add(dialog,'small','Save an address with a name like Home or Work. Tap it to preview routes.');
  for(const p of places){
- const r=add(dialog,'div','','zpRow'),b=btn(r,p.name,()=>use(p),'where');add(b,'small',p.address);btn(r,'Edit',()=>edit(p))
+ const r=add(dialog,'div','','zpRow'),b=btn(r,p.name,()=>use(p),'where');if(symbols[p.icon])b.insertAdjacentHTML('afterbegin',symbols[p.icon]+' ');add(b,'small',p.address);btn(r,'Edit',()=>edit(p))
  }
 }
 const book=btn(document.body,'Places',library);book.id='zpBook';
