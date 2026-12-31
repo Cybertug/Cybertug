@@ -30,3 +30,24 @@ const run=eval('('+block('function roadProgress(','function drawRoute(')+')');
 for(const x of [.1,.3,1.4,2.4])run(r,Math.ceil(x),[x,0],0,4);
 assert.deepEqual(path.map(p=>p.lng),[0,1,2,2.4]);
 console.log('Camera frames',frames);
+{
+ const stabilize=new Function(block('const dist=(a,b)=>','const areas=boundary')+
+  'let anchorFix,lastCourse;const map={};'+block('function guidanceFix(','async function position(')+';return guidanceFix')();
+ const street=[[0,0],[.002,0],[.002,-.002]];
+ let t=0;
+ const fix=(x,y,speed,heading,i=1,c=street)=>stabilize({coords:{speed,heading,accuracy:6},timestamp:t+=1000},[x/111195,y/111195],c,i,Math.abs(y));
+ const initial=fix(218,0,6,90);
+ for(let i=0;i<90;i++){
+  const stopped=fix(i%2?211:225,i%2?3:-4,i%3===0?null:0,i%2?270:0,i%2?1:2);
+  assert.equal(stopped.course,90);assert.equal(stopped.idx,1);
+  assert.deepEqual(stopped.point,initial.point)
+ }
+ assert.equal(fix(220,0,1.7,260).course,90);
+ assert.equal(fix(218,0,0,null).course,90);
+ assert.equal(fix(222,-7,5,180,2).course,180);
+ const changed=[[0,0],[0,.002]];
+ assert.equal(fix(0,0,0,232,1,changed).course,0);
+ assert.equal(fix(0,25,null,null,1,changed).point[1],0);
+ assert(fix(0,31,null,null,1,changed).point[1]>0);
+ console.log('Stop, drift, restart and new route passed')
+}

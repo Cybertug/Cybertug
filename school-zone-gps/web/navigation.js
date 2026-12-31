@@ -2070,15 +2070,40 @@ document.addEventListener('visibilitychange',()=>{
  else if(tracking){cancelRepair();clearTimeout(gpsTimer);watchEpoch++;if(watch!==null)navigator.geolocation.clearWatch(watch);watch=null}
 });
 window.addEventListener('online',()=>{if(tracking){nextAttempt=0;startWatch(version)}});
-function courseFor(p,x,c,idx,off){
+// Only the navigation display is stabilized. Keep raw positions for alerts and rerouting.
+function guidanceFix(p,x,c,idx,off){
  const {heading,speed,accuracy}=p.coords;
- const bearing=(a,b)=>Math.atan2((b[0]-a[0])*Math.cos(x[1]*Math.PI/180),b[1]-a[1])*180/Math.PI;
- if(anchorFix&&p.timestamp-anchorFix.t>20000)anchorFix=null;
- const moved=anchorFix&&dist(anchorFix.x,x)>Math.max(5,Math.min(28,accuracy*.65));
- if(Number.isFinite(heading)&&heading>=0&&heading<360&&(speed>=1.5||speed==null&&moved))lastCourse=heading;
- else if(moved)lastCourse=bearing(anchorFix.x,x);
- if(moved||!anchorFix)anchorFix={x,t:p.timestamp};
- return lastCourse??(off<60?bearing(c[idx-1],c[idx]):map.getBearing?.()||0)
+ const bearing=(a,b)=>(360+Math.atan2((b[0]-a[0])*Math.cos(x[1]*Math.PI/180),b[1]-a[1])*180/Math.PI)%360;
+ const prev=anchorFix?.route===c?anchorFix:null;
+ const delta=prev?dist(prev.x,x):0;
+ const known=Number.isFinite(speed)&&speed>=0;
+ const moving=known&&speed>=1.5;
+ const road=off<=Math.min(20,Math.max(10,accuracy*1.25))&&dist(c[idx-1],c[idx])>.1;
+ const radius=Math.min(30,Math.max(8,accuracy*1.4,(prev?.accuracy||0)*1.2));
+ if(prev){
+  const stopped=!known||speed<.5;
+  const threshold=stopped?Math.max(18,radius):radius;
+  const resume=moving&&delta>=Math.min(6,Math.max(2,accuracy*.35))&&
+    (!prev.held||speed>=3||prev.restarting);
+  prev.restarting=moving;
+  if(!resume&&(!moving||prev.held)){
+   // Require consistent displacement to release a stop when speed is missing or noisy.
+   const pending=prev.pending;
+   const confirmed=delta>threshold&&pending&&p.timestamp>pending.t&&
+    dist(pending.x,x)<Math.max(radius,delta*.7)&&delta>=pending.delta-2;
+   if(!confirmed){
+    prev.pending=delta>threshold?{x,t:p.timestamp,delta}:null;
+    prev.held=true;prev.speed=0;
+    return prev
+   }
+  }
+ }
+ const measured=moving&&Number.isFinite(heading)&&heading>=0&&heading<360;
+ const course=measured?heading:road?bearing(c[idx-1],c[idx]):
+  prev&&delta>=radius&&(!known||speed>=.5)?bearing(prev.x,x):lastCourse??map.getBearing?.()??0;
+ lastCourse=course;
+ const point=navigationPoint(x,c,idx,off,accuracy,course,speed);
+ return anchorFix={route:c,x,idx,off,accuracy,course,point,speed:known?speed:0,held:!moving}
 }
 function navigationPoint(x,c,idx,off,accuracy,course,speed){
  const a=c[idx-1],b=c[idx];
@@ -2107,11 +2132,11 @@ async function position(p){
  journal.sample(p,x);
  const c=AR.geometry.coordinates;let off=Infinity,idx=1;
  for(let i=1;i<c.length;i++){const d=segment(x,c[i-1],c[i]);if(d<off){off=d;idx=i}}
- roadProgress(AR,idx,x,off,accuracy);
- const course=courseFor(p,x,c,idx,off);
- const displayPoint=navigationPoint(x,c,idx,off,accuracy,course,speed);
- window.__updateNavCamera(displayPoint[1],displayPoint[0],course,speed||0,false);
- carPosition={point:displayPoint,course,idx};
+ const fix=guidanceFix(p,x,c,idx,off);
+ if(fix.x===x)roadProgress(AR,idx,x,off,accuracy);
+ const {point:displayPoint,course}=fix;
+ window.__updateNavCamera(displayPoint[1],displayPoint[0],course,fix.speed,false);
+ carPosition={point:displayPoint,course,idx:fix.idx};
  const alert=zoneAt(x,accuracy);
  $('schoolAlert').textContent=alert;
  if(!covered(x)){
@@ -2120,7 +2145,7 @@ async function position(p){
  const tolerance=Math.min(75,Math.max(35,accuracy*1.65));
  if(off<=tolerance){
   cancelRepair();nextAttempt=0;
-  navState(AR.strict?(AR.partial?'Alternate endpoint':'Following route') :'Following route',dist(x,xy(navGoal))<30&&progressAt(liveGuide(AR),x,lastMatch)?.m<50?(quietVoice(),tripNumbers(0,0),$('turnGlyph').textContent='⚑','Near endpoint · check where stopping is allowed'):instruction(AR,x));
+  navState(AR.strict?(AR.partial?'Alternate endpoint':'Following route') :'Following route',dist(fix.x,xy(navGoal))<30&&progressAt(liveGuide(AR),fix.x,lastMatch)?.m<50?(quietVoice(),tripNumbers(0,0),$('turnGlyph').textContent='⚑','Near endpoint · check where stopping is allowed'):instruction(AR,fix.x));
   return
  }
  if(rerouting||Date.now()<nextAttempt)return;
