@@ -395,6 +395,22 @@ jobs:
             test "$(plutil -extract "$field" raw "$app/Info.plist")" = "$(plutil -extract "$field" raw GoogleInfo.plist)"
           done
           plutil -insert ITSAppUsesNonExemptEncryption -bool NO "$app/Info.plist"
+          if [[ "$CARPLAY_ENABLED" == "true" ]]; then
+            python3 - "$app/Info.plist" <<'PY'
+          import plistlib,sys
+          with open(sys.argv[1],'rb') as f: info=plistlib.load(f)
+          print('Archived scenes:',info.get('UIApplicationSceneManifest'))
+          scenes=info.setdefault('UIApplicationSceneManifest',{})
+          scenes['UIApplicationSupportsMultipleScenes']=True
+          scenes.setdefault('UISceneConfigurations',{})['CPTemplateApplicationSceneSessionRoleApplication']=[{'UISceneConfigurationName':'ZonePilot CarPlay','UISceneClassName':'CPTemplateApplicationScene','UISceneDelegateClassName':'ZoneGPS.PilotCarPlay'}]
+          with open(sys.argv[1],'wb') as f: plistlib.dump(info,f,fmt=plistlib.FMT_BINARY)
+          PY
+          fi
+          # The archive is built unsigned, so its entitlements must be stamped here or the export drops them.
+          cat ZonePilot.entitlements
+          codesign --force --sign - --entitlements ZonePilot.entitlements "$app"
+          codesign -d --entitlements - --xml "$app" > "$RUNNER_TEMP/archived.plist"
+          plutil -p "$RUNNER_TEMP/archived.plist"
       - name: Sign and upload ZonePilot GPS to Apple
         env:
           KEY_DATA: ${{ secrets.APPSTORE_API_PRIVATE_KEY }}
@@ -416,8 +432,30 @@ jobs:
           openssl pkey -in "$key" -noout
           plutil -create xml1 export.plist
           plutil -insert method -string app-store-connect export.plist
-          plutil -insert destination -string upload export.plist
+          plutil -insert destination -string export export.plist
           plutil -insert teamID -string "$TEAM" export.plist
           plutil -insert signingStyle -string automatic export.plist
           plutil -insert manageAppVersionAndBuildNumber -bool NO export.plist
-          xcodebuild -exportArchive -archivePath "$RUNNER_TEMP/GPS.xcarchive" -exportOptionsPlist export.plist -exportPath "$RUNNER_TEMP/out" -allowProvisioningUpdates -authenticationKeyPath "$key" -authenticationKeyID "$KEY_ID" -authenticationKeyIssuerID "$ISSUER"
+          send() { xcodebuild -exportArchive -archivePath "$RUNNER_TEMP/GPS.xcarchive" -exportOptionsPlist export.plist -exportPath "$1" -allowProvisioningUpdates -authenticationKeyPath "$key" -authenticationKeyID "$KEY_ID" -authenticationKeyIssuerID "$ISSUER"; }
+          # Inspect the signed app before anything is uploaded.
+          send "$RUNNER_TEMP/check"
+          unzip -q "$RUNNER_TEMP"/check/*.ipa -d "$RUNNER_TEMP/signed"
+          signed="$RUNNER_TEMP/signed/Payload/ZoneGPS.app"
+          codesign --verify --deep --strict "$signed"
+          codesign -d --entitlements - --xml "$signed" > "$RUNNER_TEMP/signed.plist"
+          security cms -D -i "$signed/embedded.mobileprovision" > "$RUNNER_TEMP/profile.plist"
+          python3 - "$RUNNER_TEMP/signed.plist" "$RUNNER_TEMP/profile.plist" "$signed/Info.plist" <<'PY'
+          import os,plistlib,sys
+          app,profile,info=[plistlib.load(open(p,'rb')) for p in sys.argv[1:]]
+          print('Signed app permissions:',sorted(app))
+          print('Apple profile permissions:',sorted(profile['Entitlements']))
+          if os.environ['CARPLAY_ENABLED']=='true':
+              key='com.apple.developer.carplay-maps'
+              assert profile['Entitlements'].get(key) is True,'Apple profile has no CarPlay permission'
+              assert app.get(key) is True,'Signed app has no CarPlay permission'
+              scene=info['UIApplicationSceneManifest']['UISceneConfigurations']['CPTemplateApplicationSceneSessionRoleApplication'][0]
+              assert scene['UISceneDelegateClassName']=='ZoneGPS.PilotCarPlay'
+              print('CarPlay is present in the signed app')
+          PY
+          plutil -replace destination -string upload export.plist
+          send "$RUNNER_TEMP/out"
