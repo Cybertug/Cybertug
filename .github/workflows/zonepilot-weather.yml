@@ -13,21 +13,20 @@ jobs:
       - name: Verify radar and wind feeds
         run: |
           python3 - <<'PY'
-          import urllib.request, json, struct, time
+          import subprocess, json, struct, time
           errors = []
           for layer in ['rain','wind']:
               try:
-                  with urllib.request.urlopen('https://school-zone-gps.luciano-barrios.workers.dev/weather/'+layer,timeout=25) as response:
-                      data=response.read()
-                      print(layer, response.status, response.headers.get_content_type(), len(data))
-                      if layer=='rain':
-                          assert data[:8]==b'\x89PNG\r\n\x1a\n'
-                          assert struct.unpack('>II',data[16:24])==(1024,1024)
-                          assert len(data)>1500
-                      else:
-                          rows=json.loads(data)
-                          print('Stations',len(rows))
-                          assert any(27<r['lat']<29 and -83<r['lon']<-81 and r['mph']>=0 and abs(time.time()-r['t'])<5700 for r in rows)
+                  data=subprocess.check_output(['curl','-fsS','--retry','2','--max-time','25','https://school-zone-gps.luciano-barrios.workers.dev/weather/'+layer])
+                  print(layer, len(data))
+                  if layer=='rain':
+                      assert data[:8]==b'\x89PNG\r\n\x1a\n'
+                      assert struct.unpack('>II',data[16:24])==(1024,1024)
+                      assert len(data)>1500
+                  else:
+                      rows=json.loads(data)
+                      print('Stations',len(rows))
+                      assert any(27<r['lat']<29 and -83<r['lon']<-81 and r['mph']>=0 and abs(time.time()-r['t'])<5700 for r in rows)
               except Exception as ex:
                   print(layer,repr(ex))
                   errors.append(layer)
