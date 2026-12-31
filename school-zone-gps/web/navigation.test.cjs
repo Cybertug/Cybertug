@@ -111,3 +111,25 @@ console.log('Camera frames',frames);
  assert(match(path,incident,1,[-82,28.004])<120);
  console.log('Incident approach, passed and unrelated roads passed')
 }
+
+{
+ const make=block(' function mapView(',' async function journeyDetail');
+ const storage=new Map(),schoolOption={checked:false};
+ const localStorage={getItem:k=>storage.get(k)??null,setItem:(k,v)=>storage.set(k,v)};
+ let release,opts,idle,button,active=0,lon=-82,fail=false;
+ const loadSchools=async()=>{if(fail)throw Error();return [{id:1,lat:28,lon:-82},{id:2,lat:28,lon:-80}]};
+ const G={Map:class{constructor(h,o){opts=o}addListener(k,f){idle=f}getBounds(){return {getNorthEast:()=>({lat:()=>29,lng:()=>lon+.1}),getSouthWest:()=>({lat:()=>27,lng:()=>lon-.1})}}},
+ LatLngBounds:class{},Circle:class{constructor(o){assert.equal(o.radius,304.8);assert.equal(o.clickable,false);active++}setMap(){active--}},event:{clearInstanceListeners(){}}};
+ const window={google:{maps:G}},R=304.8,add=()=>({style:{}}),dark=()=>false;
+ function action(w,t,onclick,k){const b={style:{},onclick,setAttribute(k,v){this[k]=v}};if(!k)button=b;return b}
+ const mapView=eval('('+make+')');
+ (async()=>{
+ mapView({},false);assert.equal(opts.gestureHandling,'greedy');assert.equal(button['aria-pressed'],'false');
+ button.onclick();await Promise.resolve();assert.equal(active,1);idle();assert.equal(active,1);
+ lon=-81;idle();assert.equal(active,0);lon=-80;idle();assert.equal(active,1);release();assert.equal(active,0);
+ mapView({},true);await Promise.resolve();assert.equal(active,1);button.onclick();assert.equal(active,0);assert(!schoolOption.checked);
+ release();mapView({},false);fail=true;button.onclick();await Promise.resolve();assert.equal(button.textContent,'Retry schools');
+ fail=false;button.onclick();release();await Promise.resolve();assert.equal(active,0);
+ console.log('Trip zoom, school areas, viewport, persistence, retry and cleanup passed')
+ })()
+}
