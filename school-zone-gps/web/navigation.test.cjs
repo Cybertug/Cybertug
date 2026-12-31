@@ -99,3 +99,15 @@ console.log('Camera frames',frames);
  }
  console.log('Route corridor and five preview sizes passed')
 }
+
+{
+ const match=new Function(block('const dist=(a,b)=>','const areas=boundary')+block('function routeReportMatch(','function installReports(')+'return routeReportMatch')();
+ const path=[[-82,28],[-82,28.01],[-82,28.02]];
+ const incident={lon:-82.0002,lat:28.005};
+ assert(match(path,incident,1,null)>500);
+ assert.equal(match(path,incident,2,path[1]),null);
+ assert.equal(match(path,incident,1,[-82,28.007]),null);
+ assert.equal(match(path,{...incident,lon:-82.002},1,null),null);
+ assert(match(path,incident,1,[-82,28.004])<120);
+ console.log('Incident approach, passed and unrelated roads passed')
+}

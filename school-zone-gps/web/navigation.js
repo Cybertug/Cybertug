@@ -276,6 +276,7 @@ circle:(point,o)=>layer(()=>new G.Circle({...paint(o),center:latLng(point),radiu
 geoJSON:(data,o)=>layer(()=>{const d=new G.Data();d.setStyle({...paint(o.style),clickable:false});d.addGeoJson(data);return d}),
 polyline:(points,o)=>layer(()=>new G.Polyline({...paint(o),path:points.map(latLng),clickable:false,zIndex:++seq})),
 circleMarker:(p,o)=>layer(()=>new G.Marker({position:latLng(p),icon:{...paint(o),path:G.SymbolPath.CIRCLE,scale:o.radius}})),
+reportPin:(p,svg,title)=>layer(()=>new G.Marker({position:latLng(p),title,zIndex:98000,icon:{url:'data:image/svg+xml;charset=UTF-8,'+encodeURIComponent(svg),scaledSize:new G.Size(36,36),anchor:new G.Point(18,18)}})),
 routeBadge:(p,n,color,choose,minutes,selected)=>layer(()=>{
  const label=minutes+' min',width=label.length*8+23;
  const pin=new G.Marker({position:latLng(p),title:'Route '+n+' · '+label,label:{text:label,color:selected?'#fff':'#142052',fontSize:'14px',fontWeight:'700'},icon:{path:'M8 0H'+(width-8)+'Q'+width+' 0 '+width+' 8V23Q'+width+' 31 '+(width-8)+' 31H'+(width/2+6)+'L'+width/2+' 39L'+(width/2-6)+' 31H8Q0 31 0 23V8Q0 0 8 0Z',anchor:new G.Point(width/2,39),labelOrigin:new G.Point(width/2,16),scale:1,fillColor:selected?'#2139b6':'#fff',fillOpacity:1,strokeColor:selected?'#fff':'#6979c4',strokeWeight:1.5},zIndex:99000+n+(selected?10:0),optimized:false});
@@ -2090,6 +2091,137 @@ function liveGuide(r){
  window.webkit?.messageHandlers?.routeLive?.postMessage(JSON.stringify(guideData));
  return guideData
 }
+function routeReportMatch(c,r,index,point){
+ const p=[r.lon,r.lat];
+ let distance=0,best=Infinity,at=0;
+ for(let i=Math.max(1,index);i<c.length;i++){
+  const a=i===index&&point?point:c[i-1],b=c[i];
+  if(Math.min(a[1],b[1])-.001<p[1]&&Math.max(a[1],b[1])+.001>p[1]){
+   const q=[],gap=segment(p,a,b,q);
+   if(gap<best){best=gap;at=distance+dist(a,q)}
+  }
+  distance+=dist(a,b)
+ }
+ return best<=65&&!(point&&at===0&&best>40)?at:null
+}
+function installReports(){
+ const types={
+  police:['Police','#a0b7ff','M12 2l8 3v6q0 7-8 11-8-4-8-11V5z M9 11l2 2 4-5'],
+  crash:['Crash','#ff9998','M2 17V9h6l4 5h6v3H9m-5 0H2 M9 17a2.5 2.5 0 1 1-5 0 2.5 2.5 0 1 1 5 0 M12 8l1-5 3 4 5-3-2 6 3 2'],
+  slow:['Slowdown','#ff9998','M3 19v-5l2-5h10l2 5v5M3 14h14M6 17h.1m7 0h.1M8 6h10l2 5M11 3h9l2 4'],
+  work:['Construction','#ffdb92','M8 6a2 2 0 1 0 0-4 2 2 0 0 0 0 4M4 21l3-8 4 2 1 6M7 13l3-6 4 5M3 7l17 13M15 20h7l-1-4z'],
+  closed:['Lane closure','#ffdb92','M2 7h20v9H2zM5 16v5m14-5v5M3 14l6-7m0 9 8-9m-1 9 6-7'],
+  object:['Object on road','#ffdb92','M6 3L1 21M18 3l5 18M12 7l-5 10h10zM12 20v1'],
+  vehicle:['Stopped car','#ffdb92','M4 18V12l2-6h12l2 6v6zM4 12h16M7 15h1m8 0h1M6 18v2m12-2v2'],
+  flood:['Flooding','#95dbff','M3 10q3-4 6 0t6 0 6 0M3 15q3-4 6 0t6 0 6 0M3 20q3-4 6 0t6 0 6 0M12 2v3']
+ };
+ const icon=kind=>'<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40" viewBox="0 0 40 40"><circle cx="20" cy="20" r="18" fill="'+types[kind][1]+'" stroke="#152333" stroke-width="2"/><path transform="translate(8 8)" d="'+types[kind][2]+'" stroke="#172132" stroke-linejoin="round" stroke-linecap="round" stroke-width="2" fill="none"/></svg>';
+ const style=document.createElement('style');
+ style.textContent=`
+ #zpReport,#incidentNote{display:none}
+ body.navMode #zpReport{position:fixed;z-index:809;right:4vw;bottom:calc(var(--bottom) + 148px);display:flex;align-items:center;justify-content:center;gap:6px;border:0;border-radius:32px;padding:0 17px;min-height:52px;background:#15181dfa;box-shadow:0 3px 10px #0003;color:white;font:600 16px system-ui}
+ #zpReport svg{width:28px;height:28px;color:#ffc266}
+ body.manualNav #zpReport{right:88px}
+ #incidentSheet{box-sizing:border-box;position:fixed;inset:auto 0 0;margin:0 auto;width:min(100%,520px);max-height:85dvh;overflow:auto;border:0;border-radius:28px 28px 0 0;padding:20px 19px max(22px,env(safe-area-inset-bottom));background:#141516;color:white;font:16px system-ui}
+ #incidentSheet::backdrop{background:#0008}
+ #incidentSheet h2{font:500 23px system-ui;margin:0 0 4px}
+ #incidentSheet p{color:#c1c7ce;font-size:14px;margin:0 0 16px}
+ #incidentSheet button{background:#202628;color:white;border:0;border-radius:22px;font:550 16px system-ui;min-height:48px;display:flex;align-items:center;justify-content:center;gap:6px}
+ #incidentSheet .dismiss{float:right;width:48px;background:#323538;font-size:28px;border-radius:50%}
+ #incidentSheet section{display:grid;grid-template-columns:1fr 1fr;gap:12px;clear:both}
+ #incidentSheet [hidden]{display:none!important}
+ #incidentSheet section button{flex-direction:column;min-height:clamp(85px,12.8dvh,120px)}
+ #incidentSheet section svg{width:50px;height:50px}
+ #incidentSheet #reportConfirm{width:100%;background:#087d80}
+ #incidentNote:not(:empty){position:fixed;display:block;bottom:calc(var(--bottom) + 149px);left:12px;max-width:48vw;border-radius:15px;background:#142437f5;color:white;padding:10px 13px;z-index:807;font:600 14px system-ui;pointer-events:none}
+ body.preview:not(.navMode) #incidentNote{display:none}
+ @media(max-height:700px){body.navMode #zpReport{right:auto;left:12px;bottom:calc(var(--bottom) + 132px);width:48px;min-height:48px;padding:0;font-size:0;gap:0}#incidentNote:not(:empty){left:68px;bottom:calc(var(--bottom) + 135px)}}
+ @media(orientation:landscape){#incidentSheet section{grid-template-columns:repeat(4,1fr)}#incidentSheet section button{font-size:13px}body.navMode #zpReport{bottom:calc(var(--bottom) + 108px)}}
+ `;
+ document.head.append(style);
+ const trigger=document.createElement('button'),sheet=document.createElement('dialog'),note=document.createElement('div');
+ trigger.id='zpReport';trigger.setAttribute('aria-label','Report a road incident');
+ trigger.innerHTML=routeIcon('M12 3L2 21h20zM12 9v5m0 3v.1')+'Report';
+ note.id='incidentNote';note.setAttribute('role','status');
+ sheet.id='incidentSheet';sheet.setAttribute('aria-label','Add a report');
+ sheet.innerHTML='<button class="dismiss" aria-label="Close">×</button><h2>Add a report</h2><p>Only tap if it’s safe to do so.</p><section></section><button id="reportConfirm" hidden>Share report</button>';
+ document.body.append(trigger,sheet,note);
+ const grid=sheet.querySelector('section'),confirm=sheet.lastElementChild,caption=sheet.querySelector('p');
+ const layer=L.layerGroup().addTo(map);
+ let route,entries=[],refreshAt=0,loading=false,signature='',paintAt=0,pending,messageUntil=0,sending=false;
+ function message(text){note.textContent=text;messageUntil=Date.now()+5000}
+ function paint(force=false){
+  const now=Date.now();
+  if(route!==AR){route=AR;signature='';layer.clearLayers();note.textContent='';messageUntil=paintAt=0;sheet.close()}
+  if(!tracking&&sheet.open)sheet.close();
+  if(!route||document.hidden||(!force&&now<paintAt))return;
+  paintAt=now+4000;
+  const state=tracking&&window.zpRoadState?.route===AR?window.zpRoadState:null;
+  const hits=[];
+  for(const r of entries){
+   if(!Object.hasOwn(types,r.kind)||r.expires<=now)continue;
+   if(state?.point&&dist(state.point,[r.lon,r.lat])>6000)continue;
+   const at=routeReportMatch(route.geometry.coordinates,r,state?.index||1,state?.point);
+   if(at!==null)hits.push({...r,atMeters:at})
+  }
+  hits.sort((a,b)=>a.atMeters-b.atMeters);
+  const nearby=hits.slice(0,40),first=nearby[0];
+  if(now>=messageUntil)note.textContent=tracking&&first&&first.atMeters<1200&&!$('schoolAlert').textContent?'Reported · '+types[first.kind][0]+' · '+Math.max(50,Math.round(first.atMeters*3.28084/50)*50)+' ft':'';
+  const key=nearby.map(r=>[r.kind,r.lat,r.lon,r.at].join(':')).join('|');
+  if(signature!==key){
+   signature=key;layer.clearLayers();
+   for(const r of nearby){
+    const label=types[r.kind][0]+' · Community report · '+new Date(r.at).toLocaleTimeString('en-US',{hour:'numeric',minute:'2-digit'});
+    const pin=L.reportPin?L.reportPin([r.lat,r.lon],icon(r.kind),label):L.marker([r.lat,r.lon],{icon:L.divIcon({html:icon(r.kind),iconSize:[40,40]})});
+    pin.bindPopup(label).addTo(layer)
+   }
+  }
+  if(now>=refreshAt&&!loading){
+   loading=true;refreshAt=now+60000;
+   fetch('/road-reports',{cache:'no-store',signal:AbortSignal.timeout(10000)}).then(res=>{if(!res.ok)throw Error();return res.json()}).then(rows=>{
+    if(!Array.isArray(rows))return;
+    const merged=new Map();
+    for(const r of [...entries,...rows])if(r.expires>Date.now())merged.set([r.kind,r.lat,r.lon].join(','),r);
+    entries=[...merged.values()];paint(true)
+   }).catch(()=>{refreshAt=Date.now()+30000}).finally(()=>loading=false)
+  }
+ }
+ sheet.querySelector('.dismiss').onclick=()=>sheet.close();
+ trigger.onclick=()=>{
+  if(!tracking||sending)return;
+  pending=null;grid.hidden=false;confirm.hidden=true;caption.textContent='Only tap if it’s safe to do so.';sheet.showModal()
+ };
+ for(const [kind,[label]] of Object.entries(types)){
+  const button=document.createElement('button');button.innerHTML=icon(kind);button.append(label);grid.append(button);
+  button.onclick=()=>{
+   const fix=recentFix;
+   if(!tracking||!fix||Date.now()-fix.timestamp>15000||fix.coords.accuracy>50||!covered([fix.coords.longitude,fix.coords.latitude])){
+    caption.textContent='Waiting for a precise GPS location. Try again.';return
+   }
+   const round=v=>Math.round(v*2000)/2000;
+   pending={kind,lat:round(fix.coords.latitude),lon:round(fix.coords.longitude)};
+   grid.hidden=true;confirm.hidden=false;confirm.textContent='Share · '+label;
+   caption.textContent='Share this approximate location with ZonePilot users? Your name and route are not included.';
+   confirm.focus()
+  }
+ }
+ confirm.onclick=async()=>{
+  if(!pending||!tracking||sending)return;
+  const data=pending;pending=null;sending=true;sheet.close();
+  try{
+   const res=await fetch('/road-reports',{method:'POST',headers:{'Content-Type':'application/json','X-ZP-Report':'1'},body:JSON.stringify(data),signal:AbortSignal.timeout(10000)});
+   if(!res.ok)throw Error(res.status===429?'Please wait a minute.':'Report not sent.');
+   const row=await res.json();
+   entries=entries.filter(r=>r.kind!==row.kind||r.lat!==row.lat||r.lon!==row.lon);entries.push(row);
+   if(tracking)message('Report shared');paint(true)
+  }catch(e){if(tracking)message(e.message==='Please wait a minute.'?e.message:'Could not confirm report.')}
+  finally{sending=false}
+ };
+ window.addEventListener('zp-road-change',()=>paint());
+ document.addEventListener('visibilitychange',()=>paint(true));
+ setInterval(()=>paint(),4000)
+}
+installReports();
 const driveStyle=document.createElement('style');
 driveStyle.textContent=`
 #nextTurn{display:none}
