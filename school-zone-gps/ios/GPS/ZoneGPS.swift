@@ -669,6 +669,7 @@ final class Navigator: NSObject, ObservableObject, WKNavigationDelegate, WKUIDel
         
         })();
         """#
+        config.userContentController.addUserScript(WKUserScript(source: SpeedGuide.script, injectionTime: .atDocumentEnd, forMainFrameOnly: true))
         config.userContentController.addUserScript(WKUserScript(source: trackingUI, injectionTime: .atDocumentEnd, forMainFrameOnly: true))
         let bridge = """
         const routeFields = ['avoid','avoidFreeways','avoidTolls','restricted'];
@@ -780,6 +781,7 @@ final class Navigator: NSObject, ObservableObject, WKNavigationDelegate, WKUIDel
         config.userContentController.add(WeakHandler(self), name: "placeContact")
         config.userContentController.add(WeakHandler(self), name: "tripGPS")
         PilotCarPlay.phone = web
+        SpeedGuide.shared.web = web
         config.userContentController.add(WeakHandler(self), name: "carRoute")
         compass.delegate = self
         web.navigationDelegate = self
@@ -871,6 +873,7 @@ final class Navigator: NSObject, ObservableObject, WKNavigationDelegate, WKUIDel
             }
         }
         following = value
+        SpeedGuide.shared.setRunning(value)
         recorder.navigationChanged(value)
         UIApplication.shared.isIdleTimerDisabled = active && following
     }
@@ -907,7 +910,10 @@ final class WeakHandler: NSObject, WKScriptMessageHandler {
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
         guard message.frameInfo.isMainFrame, message.frameInfo.securityOrigin.host == Navigator.home.host else { return }
         if message.name == "carRoute" {
-            if let state = message.body as? [String:Any] { PilotCarPlay.connected?.receive(state) }
+            if let state = message.body as? [String:Any] {
+                if let path = state["path"] as? [[Double]] { SpeedGuide.shared.route(path) }
+                PilotCarPlay.connected?.receive(state)
+            }
             return
         }
         if message.name == "shareTrack" {

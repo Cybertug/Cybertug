@@ -16,6 +16,7 @@ final class PilotCarPlay: UIResponder, CPTemplateApplicationSceneDelegate, CPMap
     private var trip: CPTrip?
     private var upcoming: MKPolyline?
     private var previous = ""
+    private let badge = SpeedBadge()
     private let vehicle = UIImageView(image: UIImage(systemName: "location.north.fill"))
 
     func templateApplicationScene(_ scene: CPTemplateApplicationScene, didConnect interfaceController: CPInterfaceController, to window: CPWindow) {
@@ -34,6 +35,11 @@ final class PilotCarPlay: UIResponder, CPTemplateApplicationSceneDelegate, CPMap
         vehicle.layer.cornerRadius = 19
         vehicle.contentMode = .center
         vehicle.isHidden = true
+        badge.translatesAutoresizingMaskIntoConstraints = false
+        map.addSubview(badge)
+        NSLayoutConstraint.activate([
+            badge.leadingAnchor.constraint(equalTo: map.safeAreaLayoutGuide.leadingAnchor, constant: 8),
+            badge.bottomAnchor.constraint(equalTo: map.safeAreaLayoutGuide.bottomAnchor, constant: -8)])
         NSLayoutConstraint.activate([vehicle.centerXAnchor.constraint(equalTo: map.centerXAnchor),
             vehicle.centerYAnchor.constraint(equalTo: map.centerYAnchor),
             vehicle.widthAnchor.constraint(equalToConstant: 38), vehicle.heightAnchor.constraint(equalToConstant: 38)])
@@ -44,8 +50,10 @@ final class PilotCarPlay: UIResponder, CPTemplateApplicationSceneDelegate, CPMap
             guard ok else { return }
             self?.idle()
             Self.phone?.evaluateJavaScript("window.zpDashboardRefresh?.()", completionHandler: nil)
+            SpeedGuide.shared.refresh()
         }
     }
+    func speed(_ reading: SpeedReading?) { badge.show(reading) }
     func templateApplicationScene(_ scene: CPTemplateApplicationScene, didDisconnectInterfaceController interfaceController: CPInterfaceController, from window: CPWindow) {
         session?.cancelTrip()
         session = nil
