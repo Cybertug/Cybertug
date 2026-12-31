@@ -1,0 +1,35 @@
+name: ZonePilot map weather check
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['school-zone-gps/web/weather.js', '.github/workflows/zonepilot-weather.yml']
+permissions: {}
+jobs:
+  weather:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Verify radar and wind feeds
+        run: |
+          python3 - <<'PY'
+          import urllib.request, json, struct, time
+          errors = []
+          for layer in ['rain','wind']:
+              try:
+                  with urllib.request.urlopen('https://school-zone-gps.luciano-barrios.workers.dev/weather/'+layer,timeout=25) as response:
+                      data=response.read()
+                      print(layer, response.status, response.headers.get_content_type(), len(data))
+                      if layer=='rain':
+                          assert data[:8]==b'\x89PNG\r\n\x1a\n'
+                          assert struct.unpack('>II',data[16:24])==(1024,1024)
+                          assert len(data)>1500
+                      else:
+                          rows=json.loads(data)
+                          print('Stations',len(rows))
+                          assert any(27<r['lat']<29 and -83<r['lon']<-81 and r['mph']>=0 and abs(time.time()-r['t'])<5700 for r in rows)
+              except Exception as ex:
+                  print(layer,repr(ex))
+                  errors.append(layer)
+          assert not errors,errors
+          PY

@@ -33,7 +33,89 @@ const latLng=([lat,lng])=>({lat,lng});
 function group(){const layers=[];return {addTo(){return this},push(item){layers.push(item);active.add(item)},clearLayers(){info?.close();for(const x of layers.splice(0)){active.delete(x);G.event.clearInstanceListeners(x);x.setMap(null)}return this}}}
 function layer(make){return {bindPopup(html){this.html=html;return this},addTo(target){const obj=make();this.setLatLngs=pts=>obj.setPath(pts.map(latLng));if(obj.getPath)this.path=obj.getPath();obj.setMap(gm);target.push(obj);if(this.html)obj.addListener('click',e=>{info.setContent(this.html);info.setPosition(e.latLng||obj.getPosition());info.open({map:gm})});return this}}}
 const paint=o=>({strokeColor:o.color,strokeWeight:o.weight??2,strokeOpacity:o.opacity??1,fillColor:o.fillColor||o.color,fillOpacity:o.fillOpacity??.18});
+function weatherLayers(m){
+ const clock=t=>new Date(t).toLocaleTimeString('en-US',{hour:'numeric',minute:'2-digit'});
+ const controls=m.controls[G.ControlPosition.LEFT_CENTER];
+ const layers=['rain','wind'].map(key=>{
+  const rain=key==='rain',label=rain?'Rain':'Wind',pref='zp.weather.'+key;
+  let on=false,request,timer,overlay,url,stations=[],pins=[],revision=0;
+  try{on=localStorage.getItem(pref)==='on'}catch{}
+  const chip=document.createElement('div');
+  chip.style.cssText='white-space:pre-line;pointer-events:none;background:#142435e8;color:#fff;font:600 11px/1.45 system-ui;border-radius:10px;padding:6px 9px;margin:5px;box-shadow:0 1px 5px #0003';
+  chip.hidden=true;controls.push(chip);
+  const wind=s=>!s.mph?'Calm':(s.dir==null?'VRB':['N','NE','E','SE','S','SW','W','NW'][Math.round(s.dir/45)%8])+' '+s.mph+' mph';
+  function drawWind(){
+   if(!stations.length||!on)return;
+   const c=m.getCenter(),bounds=m.getBounds();if(!c||!bounds)return;
+   const miles=s=>Math.hypot((s.lon-c.lng())*61,(s.lat-c.lat())*69);
+   const rows=stations.filter(s=>Date.now()-s.t*1000<5400000).sort((a,b)=>miles(a)-miles(b));
+   const nearest=rows[0];
+   const msg=nearest&&miles(nearest)<=60?'Wind · '+wind(nearest)+'\n'+nearest.id+' · '+Math.round(miles(nearest))+' mi · '+clock(nearest.t*1000):'No nearby wind report';
+   if(chip.textContent!==msg)chip.textContent=msg;
+   const visible=[],spacing=360/(256*2**m.getZoom());
+   for(const s of rows){
+    if(!bounds.contains({lat:s.lat,lng:s.lon})||visible.some(v=>Math.hypot(v.lat-s.lat,v.lon-s.lon)<spacing*96))continue;
+    visible.push(s);if(visible.length===22)break
+   }
+   for(const p of pins)if(!visible.includes(p.station))p.setMap(null);
+   pins=pins.filter(p=>visible.includes(p.station));
+   for(const s of visible){
+    if(pins.some(p=>p.station===s))continue;
+    const pin=new G.Marker({map:m,position:{lat:s.lat,lng:s.lon},clickable:false,zIndex:80000,
+     icon:{path:'M-40 -13 H40 V10 H5 L0 15 L-5 10 H-40 Z',fillColor:'#113f61',fillOpacity:.94,strokeColor:'#fff',strokeWeight:1.5,anchor:new G.Point(0,15),labelOrigin:new G.Point(0,-1)},
+     label:{text:wind(s),color:'#fff',fontSize:'11px',fontWeight:'700'}});
+    pin.station=s;pins.push(pin)
+   }
+  }
+  function clear(){
+   overlay?.setMap(null);overlay=null;if(url)URL.revokeObjectURL(url);url=null;
+   pins.forEach(p=>p.setMap(null));pins=[];stations=[]
+  }
+  async function refresh(){
+   const id=++revision;clearTimeout(timer);request?.abort();chip.hidden=!on;
+   if(!on){clear();return}
+   if(!stations.length&&!overlay)chip.textContent=label+' · Loading…';
+   request=new AbortController();
+   try{
+    const r=await fetch('/weather/'+key,{signal:request.signal,cache:'no-cache'});
+    if(!r.ok)throw Error();
+    const data=rain?await r.blob():await r.json();
+    if(id!==revision)return;
+    clear();
+    if(rain){
+     if(data.type!=='image/png')throw Error();
+     url=URL.createObjectURL(data);
+     overlay=new G.GroundOverlay(url,{west:-88,east:-79,south:24,north:32},{opacity:.55,clickable:false});
+     overlay.setMap(m);
+     chip.textContent='Rain · IEM radar\nFetched '+clock(Number(r.headers.get('X-ZP-Fetched'))||Date.now())
+    }else{
+     if(!data.length)throw Error();
+     stations=data;drawWind()
+    }
+    timer=setTimeout(refresh,300000)
+   }catch{
+    if(id!==revision)return;
+    clear();chip.textContent=label+' unavailable';timer=setTimeout(refresh,60000)
+   }
+  }
+  const listener=rain?null:m.addListener('idle',drawWind);
+  const poll=rain?null:setInterval(()=>{if(on&&window.__navFollowing)drawWind()},5000);
+  function mount(anchor){
+   const button=document.createElement('button'),info=document.createElement('small');
+   button.type='button';button.className='switch zpWeather';button.textContent=label;
+   info.className='zpWeather';info.style.cssText='margin:6px 12px 12px;line-height:1.4';
+   info.textContent=rain?'IEM NEXRAD · Radar reflectivity · Updated every 5 min':'NOAA METAR · Wind from · mph · Distance from map center';
+   const paint=()=>{button.setAttribute('aria-pressed',String(on));info.style.display=on?'block':'none'};
+   button.onclick=()=>{on=!on;try{localStorage.setItem(pref,on?'on':'off')}catch{}paint();refresh()};
+   anchor.after(button,info);paint();return info
+  }
+  if(on)refresh();
+  return {mount,remove(){on=false;refresh();listener?.remove();clearInterval(poll);const i=controls.getArray().indexOf(chip);if(i>=0)controls.removeAt(i)}}
+ });
+ return {mount(anchor){for(const l of layers)anchor=l.mount(anchor)},remove(){layers.forEach(l=>l.remove());document.querySelectorAll('.zpWeather').forEach(n=>n.remove())}}
+}
 function installAir(m){
+ const weather=weatherLayers(m);
  const pref='zp.airQuality.v1',colors=['','#00e400','#ffdf00','#ff7e00','#ff0000','#99004c','#4c0026'];
  let enabled=false,layer,timer,request,revision=0;
  try{enabled=localStorage.getItem(pref)==='on'}catch{}
@@ -88,13 +170,13 @@ function installAir(m){
   });
   function paint(){toggle.setAttribute('aria-pressed',String(enabled));legend.style.display=enabled?'flex':'none'}
   toggle.onclick=()=>{enabled=!enabled;try{localStorage.setItem(pref,enabled?'on':'off')}catch{}paint();refresh()};
-  bike.after(toggle,legend);paint()
+  bike.after(toggle,legend);weather.mount(legend);paint()
  }
  const obs=new MutationObserver(update);
  function bind(){const pane=document.querySelector('dialog.zpPane');if(!pane)return;obs.disconnect();obs.observe(pane,{childList:true,attributes:true,attributeFilter:['open']});update()}
  const wait=new MutationObserver(()=>{if(document.querySelector('dialog.zpPane')){wait.disconnect();bind()}});wait.observe(document.body,{childList:true});bind();
  update();refresh();
- return ()=>{wait.disconnect();obs.disconnect();reset();const t=document.querySelector('.zpAir');if(t){t.nextElementSibling?.remove();t.remove()}}
+ return ()=>{wait.disconnect();obs.disconnect();weather.remove();reset();const t=document.querySelector('.zpAir');if(t){t.nextElementSibling?.remove();t.remove()}}
 }
 function addRoadControls(m){
  const icons=['<rect x="4" y="1" width="12" height="24" rx="4" fill="#172331" stroke="white" stroke-width="1.5"/><circle cx="10" cy="6" r="2.6" fill="#ff5855"/><circle cx="10" cy="13" r="2.6" fill="#ffd143"/><circle cx="10" cy="20" r="2.6" fill="#30d58a"/>','<path d="M7 1H17L23 7V17L17 23H7L1 17V7Z" fill="#ca2528" stroke="white" stroke-width="1.6"/><text x="12" y="14.8" fill="white" text-anchor="middle" font-family="Arial,sans-serif" font-weight="bold" font-size="7.2">STOP</text>'].map((body,i)=>{
