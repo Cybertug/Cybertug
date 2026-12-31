@@ -1,0 +1,36 @@
+name: ZonePilot Tampa roads
+on:
+  push:
+    branches: [zonepilot/school-route-validation-39]
+    paths: ['.github/workflows/zonepilot-tampa.yml','school-zone-gps/web/school-routes.test.cjs']
+permissions:
+  contents: read
+jobs:
+  routes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build a local Tampa routing graph from OpenStreetMap via Geofabrik
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/tampa/tiles
+          cd /tmp/tampa
+          image=ghcr.io/valhalla/valhalla:latest
+          docker pull "$image"
+          sudo apt-get update -qq
+          sudo apt-get install -y osmium-tool
+          curl --retry 2 -fsSL https://download.geofabrik.de/north-america/us/florida-latest.osm.pbf -o florida.osm.pbf
+          osmium extract -s simple -b -82.78,27.75,-82.15,28.35 florida.osm.pbf -o tampa.osm.pbf
+          docker run --rm -v "$PWD:/data" -w /data --entrypoint bash "$image" -ec '
+            valhalla_build_config --mjolnir-tile-dir /data/tiles > config.json
+            valhalla_build_tiles -c config.json -j 3 tampa.osm.pbf'
+          docker run -d --name tampa -p 127.0.0.1:8002:8002 -v "$PWD:/data" -w /data --entrypoint valhalla_service "$image" config.json 2
+          for i in {1..30}; do curl -fsS localhost:8002/status && exit 0; sleep 1; done
+          docker logs tampa
+          exit 1
+      - name: Check 50 distinct trips with Avoid schools
+        working-directory: school-zone-gps/web
+        run: node school-routes.test.cjs --roads
