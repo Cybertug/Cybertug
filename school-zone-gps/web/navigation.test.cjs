@@ -9,7 +9,7 @@ const gm={getZoom:()=>zoom,getTilt:()=>tilt,getHeading:()=>h,getRenderingType:()
 const G={Marker:class{getIcon(){return this.icon}setIcon(i){this.icon=i}setPosition(p){this.p=p}}};
 eval(block('function arrow(course','  window.__enterNavVisual'));
 const fix=window.__updateNavCamera;
-fix(28,-82,359,15);assert(zoom>17.7&&tilt===62);
+fix(28,-82,359,15);assert(zoom>17.5&&zoom<17.6&&tilt===62);
 let frames=0;now=1000;
 for(const gap of [1000,1400,750,1800,1000]){
  fix(28+now/1e7,-82,1,15);
@@ -30,6 +30,18 @@ const run=eval('('+block('function roadProgress(','function drawRoute(')+')');
 for(const x of [.1,.3,1.4,2.4])run(r,Math.ceil(x),[x,0],0,4);
 assert.deepEqual(path.map(p=>p.lng),[0,1,2,2.4]);
 console.log('Camera frames',frames);
+{
+ const view=new Function(block('function turnSymbol(','let upcomingView;')+'return turnView')();
+ const cmd={action:'Turn right onto Oak Preserve Boulevard',turn:'right',end:275};
+ const data={points:[[0,0,0,0,0,0,0,0,0]],commands:[cmd,{turn:'left',end:310}],meters:2000,startRoad:'Oak Glade Avenue'};
+ const v={i:0,m:1998,next:273,cmd};
+ assert.deepEqual(view(data,v),{title:'',label:'Start on Oak Glade Ave',symbol:'↑',then:'↱'});
+ v.m=1800;v.next=75;
+ assert.deepEqual(view(data,v),{label:'Oak Preserve Blvd',symbol:'↱',then:'↰'});
+ data.commands[1].end=800;assert.equal(view(data,v).then,'');
+ data.commands.pop();assert.equal(view(data,v).then,'');
+ console.log('Departure, turn, close and distant second maneuvers passed')
+}
 {
  const stabilize=new Function(block('const dist=(a,b)=>','const areas=boundary')+
   'let anchorFix,lastCourse;const map={};'+block('function guidanceFix(','async function position(')+';return guidanceFix')();

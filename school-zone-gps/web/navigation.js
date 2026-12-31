@@ -305,7 +305,7 @@ function displayFix(f){
  shownFix=f;
  const {lat,lon,chosen,zoom,tilt}=f;
  const angle=chosen*Math.PI/180,cos=Math.cos(lat*Math.PI/180);
- const ahead=innerHeight*.33*156543.03*cos/2**zoom;
+ const ahead=innerHeight*(innerHeight>650?.388:.29)*156543.03*cos/2**zoom;
  const vector=gm.getRenderingType()==='VECTOR';
  const center=vector?{lng:lon+Math.sin(angle)*ahead/(111195*cos),lat:lat+Math.cos(angle)*ahead/111195}:{lng:lon,lat};
  const camera={center};
@@ -321,7 +321,7 @@ window.__updateNavCamera=function(lat,lon,heading,speed=0,fromCompass=false){
  window.__lastNavPos={lat,lon,speed,chosen};
  if(manualView){stopFollow();window.__setNavMarker(lon,lat,chosen);return}
  // Continuous zoom avoids switching presets at a speed threshold.
- const zoom=18.92-Math.min(1.55,Math.max(0,speed)*.061);
+ const zoom=18.12-Math.min(1.1,Math.max(0,speed)*.037);
  const now=performance.now(),gap=now-lastFixTime;
  goalFix={lat,lon,chosen,zoom,tilt:62};
  if(!shownFix||gap>4500||Math.hypot(shownFix.lat-lat,shownFix.lon-lon)>.002){
@@ -1974,7 +1974,7 @@ function navGuide(r){
   for(const cmd of commands)cmd.end*=dm;
   walked=r.distance;time=r.duration
  }
- return {points,commands,meters:walked,seconds:time,partial:!!r.partial}
+ return {points,commands,meters:walked,seconds:time,partial:!!r.partial,startRoad:steps[0]?.name||''}
 }
 function liveGuide(r){
  if(guideRoute===r)return guideData;
@@ -1984,6 +1984,7 @@ function liveGuide(r){
 }
 const driveStyle=document.createElement('style');
 driveStyle.textContent=`
+#nextTurn{display:none}
 body.navMode{--driveBtn:clamp(48px,14.5vw,60px);--drivePanel:#102237f2;--driveGap:clamp(8px,2.8vw,12px)}
 body.navMode #turnCard,body.navMode #nav{background:var(--drivePanel)!important;color:white!important;border:1px solid #ffffff25!important;backdrop-filter:blur(18px)}
 body.navMode #turnCard{background:linear-gradient(110deg,#003937f7,#112439f2)!important}
@@ -1995,28 +1996,63 @@ body.navMode #zpLayers>button,body.navMode #zpSpeak,body.navMode .fab #loc{borde
 body.navMode #zpSpeak[aria-pressed=true]{background:#006d63!important}
 body.navMode #shareArrival{display:none}
 @media(min-height:620px) and (orientation:portrait){
- body.navMode #turnCard,body.navMode #nav{left:2vw!important;right:2vw!important;border-radius:clamp(26px,8vw,36px)!important;box-sizing:border-box}
- body.navMode #turnCard{grid-template-columns:clamp(48px,14vw,64px) minmax(0,1fr);align-content:center;padding:14px 5vw;min-height:clamp(95px,13dvh,128px);column-gap:12px}
- body.navMode #turnCard #navTitle{font-size:16px!important}
- body.navMode #turnCard #navText{font-size:clamp(20px,6.4vw,27px)!important;line-height:1.14;overflow-wrap:anywhere}
- body.navMode #turnCard #turnGlyph{font-size:clamp(42px,12vw,55px)}
- body.navMode #zpLayers,body.navMode #zpSpeak{right:4vw;top:calc(var(--top) + var(--turnH,105px) + 19px)!important}
- body.navMode #zpSpeak{top:calc(var(--top) + var(--turnH,105px) + 19px + var(--driveBtn) + var(--driveGap))!important}
+ body.navMode #turnCard,body.navMode #nav{left:2vw!important;right:2vw!important;border-radius:18px!important;box-sizing:border-box}
+ body.navMode #turnCard{grid-template-columns:clamp(62px,17vw,80px) minmax(0,1fr);align-content:center;padding:10px 14px 10px 6px;min-height:clamp(76px,10dvh,100px);column-gap:6px;background:#005d60!important;border:0!important}
+ body.navMode #turnCard #navTitle{font-size:15px!important}
+ body.navMode #turnCard #navText{font-size:clamp(19px,5.5vw,25px)!important;line-height:1.12;overflow-wrap:anywhere}
+ body.navMode #turnCard #turnGlyph{font-size:38px}
+ body.navMode #turnCard.guiding #turnGlyph{grid-row:1;align-self:end;line-height:1}
+ body.navMode #turnCard.guiding #navTitle{grid-column:1;grid-row:2;color:white!important;text-align:center;white-space:nowrap;font-size:clamp(15px,4.3vw,19px)!important}
+ body.navMode #turnCard.guiding #navText{grid-row:1/3;align-self:center;font-weight:500;font-size:clamp(22px,6.65vw,30px)!important}
+ body.navMode #turnCard.guiding:has(#navTitle:empty) #turnGlyph{grid-row:1/3;align-self:center}
+ body.navMode #turnCard:has(+ #nextTurn:not([hidden])){border-bottom-left-radius:0!important}
+ body.navMode #nextTurn:not([hidden]){display:flex;align-items:center;gap:10px;position:fixed;left:max(2vw,calc(50vw - 280px));top:calc(var(--top) + var(--turnH,90px) + 8px);padding:0 16px;height:clamp(42px,6dvh,54px);background:#004e51;color:white;border-radius:0 0 18px 18px;font:600 18px system-ui;z-index:1099;box-shadow:0 6px 12px #001b252b}
+ #nextTurn b{font-size:28px}
+ body.navMode #zpLayers,body.navMode #zpSpeak{right:4vw;top:46dvh!important}
+ body.navMode #zpSpeak{top:calc(46dvh + var(--driveBtn) + var(--driveGap))!important}
  body.navMode #zpLayers>button,body.navMode #zpSpeak,body.navMode .fab #loc{width:var(--driveBtn);height:var(--driveBtn)}
  body.navMode #zpLayers>button svg,body.navMode #zpSpeak svg{width:48%;height:48%}
- body.navMode #nav{display:grid!important;grid-template-columns:1fr auto;grid-template-rows:auto auto;gap:7px!important;padding:14px 17px 10px!important;min-height:clamp(122px,16dvh,155px)!important}
- body.navMode #nav #etaBar{grid-column:1/-1;grid-row:1;grid-template-columns:1.45fr 1fr 1fr}
- body.navMode #nav #etaBar span{gap:2px;font-size:15px}
- body.navMode #nav #etaBar b,body.navMode #nav #etaBar #etaTime{font-size:clamp(21px,6.35vw,28px)}
- body.navMode #nav .navBtns{grid-row:2;grid-column:2;flex-direction:row}
- body.navMode #nav #exit{min-width:clamp(78px,23vw,106px)!important;height:clamp(45px,6dvh,56px)!important;font-size:18px;border-radius:32px}
- body.navMode #nav #shareArrival{display:block;background:transparent;color:#49baff;min-height:44px;font:600 16px system-ui;border:0;padding:0}
+ body.navMode #nav{display:grid!important;grid-template-columns:clamp(46px,14vw,60px) 1fr auto;gap:5px!important;padding:10px 12px!important;min-height:clamp(78px,10dvh,94px)!important;background:#131416fa!important;border:0!important;border-radius:27px!important}
+ body.navMode #nav #etaBar{grid-column:2;grid-row:1;display:flex;flex-wrap:wrap;justify-content:center;gap:2px 5px}
+ body.navMode #nav #etaBar span{display:flex;align-items:baseline;justify-content:center;gap:4px;font-size:0;color:#c8c9cc!important}
+ body.navMode #nav #etaBar span:nth-child(2){order:-2;flex-basis:100%;font-size:clamp(21px,6vw,27px);color:#71db95!important}
+ body.navMode #nav #etaBar span:nth-child(3){order:-1;font-size:clamp(13px,3.8vw,17px)}
+ body.navMode #nav #etaBar span:nth-child(3)::after{content:'·'}
+ body.navMode #nav #etaBar b,body.navMode #nav #etaBar #etaTime{font-size:clamp(13px,3.8vw,17px);font-weight:500;color:inherit!important;letter-spacing:0}
+ body.navMode #nav #etaBar #etaMin{font-size:clamp(24px,6.8vw,30px);font-weight:650}
+ body.navMode #nav .navBtns{display:contents!important}
+ body.navMode #nav #exit{grid-column:3;grid-row:1;min-width:clamp(65px,18vw,86px)!important;height:clamp(46px,6.4dvh,58px)!important;font-size:19px;border-radius:32px}
+ body.navMode #nav #shareArrival,body.navMode #nav #retryNav{grid-column:1;grid-row:1;width:100%;min-width:0!important;padding:0!important;height:clamp(46px,6.4dvh,58px)!important;background:#303133;color:#68bdff;border:0;font:600 13px system-ui}
+ body.navMode #nav #shareArrival{display:grid;place-items:center;border-radius:50%;font-size:0}
+ body.navMode #nav #shareArrival::before{content:'↑';font:600 24px/1 system-ui;border:2px solid;border-top:0;border-radius:4px;width:21px;height:18px;line-height:6px}
  body.navMode #nav:has(#retryNav:not([hidden])) #shareArrival{display:none}
- body.navMode #nav:has(#retryNav:not([hidden])) .navBtns{grid-column:1/-1;justify-content:space-between}
- body.navMode.manualNav .fab{bottom:calc(var(--bottom) + 205px);right:4vw}
+ body.navMode.manualNav .fab{bottom:calc(var(--bottom) + 140px);right:4vw}
 }
 `;
 document.head.append(driveStyle);
+const nextTurn=document.createElement('div');
+nextTurn.id='nextTurn';nextTurn.hidden=true;
+nextTurn.innerHTML='Then <b></b>';
+$('turnCard').after(nextTurn);
+function turnSymbol(turn){
+ return turn==='uturn'||turn==='u-turn'?'↶':turn.includes('left')?'↰':turn.includes('right')?'↱':turn==='arrive'?'⚑':'↑'
+}
+function turnView(data,v){
+ const short=name=>name.replace(/\b(Avenue|Boulevard|Street|Drive|Road|Parkway|Highway|Circle|Lane)\b/g,k=>({Avenue:'Ave',Boulevard:'Blvd',Street:'St',Drive:'Dr',Road:'Rd',Parkway:'Pkwy',Highway:'Hwy',Circle:'Cir',Lane:'Ln'})[k]);
+ const i=data.points[v.i][8],cmd=v.cmd,next=data.commands[i+1];
+ const start=i===0&&data.meters-v.m<25&&v.next>100&&data.startRoad&&cmd.turn!=='arrive';
+ if(start)return {title:'',label:'Start on '+short(data.startRoad),symbol:'↑',then:cmd.turn==='straight'?'':turnSymbol(cmd.turn)};
+ const simple=/^Turn (right|left) onto (.+)$/.exec(cmd.action);
+ const then=next&&next.end-cmd.end<=180&&next.turn!=='straight'&&next.turn!=='arrive'?turnSymbol(next.turn):'';
+ return {label:short(simple?simple[2]:cmd.action),symbol:turnSymbol(cmd.turn),then}
+}
+function drawManeuver(el,symbol){
+ const turn=symbol==='↰'||symbol==='↱';
+ if(!turn&&symbol!=='↑'){el.textContent=symbol;return}
+ const path=turn?'M7 35V19Q7 11 15 11H33M26 4L33 11L26 18':'M20 25V5M9 16L20 5L31 16M20 31v1M20 37v1';
+ el.innerHTML='<svg width="1em" height="1em" viewBox="0 0 40 40" style="display:block;margin:auto" fill="none" stroke="currentColor" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"><path transform="'+(symbol==='↰'?'translate(40 0) scale(-1 1)':'translate(0 0)')+'" d="'+path+'"/></svg>'
+}
+let upcomingView;
 const shareArrival=document.createElement('button');
 shareArrival.id='shareArrival';shareArrival.textContent='Share ETA';
 $('nav').append(shareArrival);
@@ -2056,7 +2092,8 @@ function instruction(r,p){
  const ft=v.next*3.28084;
  if(v.off<=30&&lastPosition?.coords.accuracy<=40)sayTurn({index:data.points[v.i][8],action:v.cmd.action,feet:ft,speed:Math.max(0,lastPosition.coords.speed||0)});
  else quietVoice();
- $('turnGlyph').textContent=v.cmd.turn.includes('left')?'↰':v.cmd.turn.includes('right')?'↱':v.cmd.turn==='arrive'?'⚑':v.cmd.turn==='uturn'?'↶':'↑';
+ upcomingView=turnView(data,v);
+ $('turnGlyph').textContent=turnSymbol(v.cmd.turn);
  return (ft>1000?(ft/5280).toFixed(1)+' mi':Math.round(ft/10)*10+' ft')+' · '+v.cmd.action
 }
 let rerouteToken=0,nextAttempt=0,anchorFix,lastCourse,watchEpoch=0,lastPosition,waitingStart=false;
@@ -2081,7 +2118,7 @@ let sentRoute=null,carPosition=null;
 function syncDashboard(){
  const bridge=window.webkit?.messageHandlers?.carRoute;
  if(!bridge||!tracking||!AR||!carPosition)return;
- const payload={...carPosition,text:$('navText').dataset.guidance||$('navText').textContent,turn:$('turnGlyph').textContent,alert:$('schoolAlert').textContent};
+ const payload={...carPosition,text:$('navText').dataset.guidance||$('navText').textContent,turn:$('turnGlyph').textContent||$('turnGlyph').dataset.turn,alert:$('schoolAlert').textContent};
  if(sentRoute!==AR){payload.path=AR.geometry.coordinates;sentRoute=AR}
  bridge.postMessage(payload)
 }
@@ -2089,8 +2126,15 @@ window.zpDashboardRefresh=()=>{sentRoute=null;syncDashboard()};
 function navState(title,text,retry=false){
  if(retry||['Off route','Outside coverage','GPS paused','Weak GPS'].includes(title)){quietVoice();tripNumbers();$('turnGlyph').textContent='!'}
  const split=title==='Following route'?text.indexOf(' · '):-1;
- $('navTitle').textContent=split<0?title:text.slice(0,split);
- $('navText').textContent=split<0?text:text.slice(split+3);$('retryNav').hidden=!retry
+ const view=split>=0?upcomingView:null;
+ upcomingView=null;
+ $('turnCard').classList.toggle('guiding',!!view);
+ $('navTitle').textContent=view?.title??(split<0?title:text.slice(0,split));
+ $('navText').textContent=view?.label??(split<0?text:text.slice(split+3));$('retryNav').hidden=!retry;
+ nextTurn.hidden=!view?.then||!!$('schoolAlert').textContent;
+ if(!nextTurn.hidden)drawManeuver(nextTurn.firstElementChild,view.then);
+ if(view){$('turnGlyph').dataset.turn=$('turnGlyph').textContent;drawManeuver($('turnGlyph'),view.symbol)}
+ $('navText').setAttribute('aria-label',text);
  $('navText').dataset.guidance=text;
  syncDashboard()
 }
@@ -2133,7 +2177,7 @@ function guidanceFix(p,x,c,idx,off){
  const delta=prev?dist(prev.x,x):0;
  const known=Number.isFinite(speed)&&speed>=0;
  const moving=known&&speed>=1.5;
- const road=off<=Math.min(20,Math.max(10,accuracy*1.25))&&dist(c[idx-1],c[idx])>.1;
+ const road=(off<=Math.min(20,Math.max(10,accuracy*1.25))||(!moving&&idx===1&&dist(x,c[0])<=28))&&dist(c[idx-1],c[idx])>.1;
  const radius=Math.min(30,Math.max(8,accuracy*1.4,(prev?.accuracy||0)*1.2));
  if(prev){
   const stopped=!known||speed<.5;
