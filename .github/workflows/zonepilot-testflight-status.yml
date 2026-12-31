@@ -39,25 +39,25 @@ jobs:
           uploads=[]
           try:
               uploads=get('apps/6852443218/buildUploads?limit=10')
-              print('Upload status', [(v['attributes'].get('cfBundleVersion'),v['attributes'].get('state')) for v in uploads if v['attributes'].get('cfBundleVersion')=='40'])
+              print('Upload status', [(v['attributes'].get('cfBundleVersion'),v['attributes'].get('state')) for v in uploads if v['attributes'].get('cfBundleVersion')=='41'])
           except Exception as e: print('Upload query',str(e)[:80])
-          if uploads and any(v['attributes'].get('cfBundleVersion')=='40' and 'PROCESSING' in str(v['attributes'].get('state')) for v in uploads):
-              print('build 40 is processing at Apple')
+          if uploads and any(v['attributes'].get('cfBundleVersion')=='41' and 'PROCESSING' in str(v['attributes'].get('state')) for v in uploads):
+              print('build 41 is processing at Apple')
               exit(0)
           for attempt in range(60):
               recent=get('builds?filter%5Bapp%5D=6852443218&sort=-uploadedDate&limit=5')
               print('Recent',[(v['attributes']['version'],v['attributes']['processingState']) for v in recent])
-              matches=[v for v in recent if v['attributes']['version']=='40']
+              matches=[v for v in recent if v['attributes']['version']=='41']
               if not matches:
-                  print("Waiting for Apple processing of build 40", flush=True)
+                  print("Waiting for Apple processing of build 41", flush=True)
                   time.sleep(30)
                   continue
               latest=matches[0]
-              if latest['attributes']['processingState'] in ('FAILED','INVALID'): raise RuntimeError('Apple rejected build 40')
+              if latest['attributes']['processingState'] in ('FAILED','INVALID'): raise RuntimeError('Apple rejected build 41')
               print("Latest build", latest['attributes']['version'],latest['attributes']['processingState'],flush=True)
-              if int(latest['attributes']['version']) >= 40 and latest['attributes']['processingState']=='VALID': break
+              if int(latest['attributes']['version']) >= 41 and latest['attributes']['processingState']=='VALID': break
               time.sleep(30)
-          assert matches and latest['attributes']['processingState']=='VALID' and int(latest['attributes']['version']) == 40, "Waiting for build 40"
+          assert matches and latest['attributes']['processingState']=='VALID' and int(latest['attributes']['version']) == 41, "Waiting for build 41"
           print('Latest ZonePilot build',latest['attributes']['version'],latest['attributes']['processingState'])
           for group_attempt in range(10):
               builds=get('betaGroups/45ccaa39-c1f1-42e5-8014-9bd16eade3f4/builds?limit=100')
