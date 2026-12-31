@@ -6,8 +6,8 @@ async function zoneWeather(req,path){
  const cached=await cache.match(key);if(cached)return cached;
  const merc=x=>6378137*x*Math.PI/180;
  const y=lat=>6378137*Math.log(Math.tan(Math.PI/4+lat*Math.PI/360));
- const box=[merc(-88),y(24),merc(-79),y(32)].join(',');
- const url=radar?'https://mesonet.agron.iastate.edu/cgi-bin/wms/nexrad/n0q.cgi?SERVICE=WMS&VERSION=1.1.1&REQUEST=GetMap&LAYERS=nexrad-n0q&STYLES=&SRS=EPSG:3857&BBOX='+box+'&WIDTH=1024&HEIGHT=1024&FORMAT=image/png&TRANSPARENT=TRUE':
+ const box=[merc(-88.03605433596134),y(24),merc(-78.96394566403866),y(32)].join(',');
+ const url=radar?'https://mapservices.weather.noaa.gov/eventdriven/rest/services/radar/radar_base_reflectivity/MapServer/export?bbox='+box+'&bboxSR=3857&imageSR=3857&size=1024,1024&format=png32&transparent=true&f=image':
  'https://aviationweather.gov/api/data/metar?bbox=24,-88,32,-79&format=json';
  try{
   const upstream=await fetch(url,{headers:{'User-Agent':'ZonePilotGPS/1.0 (school-zone-gps.luciano-barrios.workers.dev)'},signal:AbortSignal.timeout(12000)});

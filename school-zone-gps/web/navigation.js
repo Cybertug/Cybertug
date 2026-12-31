@@ -85,9 +85,9 @@ function weatherLayers(m){
     if(rain){
      if(data.type!=='image/png')throw Error();
      url=URL.createObjectURL(data);
-     overlay=new G.GroundOverlay(url,{west:-88,east:-79,south:24,north:32},{opacity:.55,clickable:false});
+     overlay=new G.GroundOverlay(url,{west:-88.03605433596134,east:-78.96394566403866,south:24,north:32},{opacity:.55,clickable:false});
      overlay.setMap(m);
-     chip.textContent='Rain · IEM radar\nFetched '+clock(Number(r.headers.get('X-ZP-Fetched'))||Date.now())
+     chip.textContent='Rain · NOAA radar\nFetched '+clock(Number(r.headers.get('X-ZP-Fetched'))||Date.now())
     }else{
      if(!data.length)throw Error();
      stations=data;drawWind()
@@ -104,7 +104,7 @@ function weatherLayers(m){
    const button=document.createElement('button'),info=document.createElement('small');
    button.type='button';button.className='switch zpWeather';button.textContent=label;
    info.className='zpWeather';info.style.cssText='margin:6px 12px 12px;line-height:1.4';
-   info.textContent=rain?'IEM NEXRAD · Radar reflectivity · Updated every 5 min':'NOAA METAR · Wind from · mph · Distance from map center';
+   info.textContent=rain?'NOAA MRMS · Radar reflectivity · Updated every 5 min':'NOAA METAR · Wind from · mph · Distance from map center';
    const paint=()=>{button.setAttribute('aria-pressed',String(on));info.style.display=on?'block':'none'};
    button.onclick=()=>{on=!on;try{localStorage.setItem(pref,on?'on':'off')}catch{}paint();refresh()};
    anchor.after(button,info);paint();return info
