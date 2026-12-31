@@ -276,8 +276,9 @@ circle:(point,o)=>layer(()=>new G.Circle({...paint(o),center:latLng(point),radiu
 geoJSON:(data,o)=>layer(()=>{const d=new G.Data();d.setStyle({...paint(o.style),clickable:false});d.addGeoJson(data);return d}),
 polyline:(points,o)=>layer(()=>new G.Polyline({...paint(o),path:points.map(latLng),clickable:false,zIndex:++seq})),
 circleMarker:(p,o)=>layer(()=>new G.Marker({position:latLng(p),icon:{...paint(o),path:G.SymbolPath.CIRCLE,scale:o.radius}})),
-routeBadge:(p,n,color,choose)=>layer(()=>{
- const pin=new G.Marker({position:latLng(p),title:'Route '+n,label:{text:String(n),color:'#fff',fontSize:'15px',fontWeight:'700'},icon:{path:G.SymbolPath.CIRCLE,scale:15,fillColor:color,fillOpacity:1,strokeColor:'#fff',strokeWeight:3},zIndex:99000+n,optimized:false});
+routeBadge:(p,n,color,choose,minutes,selected)=>layer(()=>{
+ const label=minutes+' min',width=label.length*8+23;
+ const pin=new G.Marker({position:latLng(p),title:'Route '+n+' · '+label,label:{text:label,color:selected?'#fff':'#142052',fontSize:'14px',fontWeight:'700'},icon:{path:'M8 0H'+(width-8)+'Q'+width+' 0 '+width+' 8V23Q'+width+' 31 '+(width-8)+' 31H'+(width/2+6)+'L'+width/2+' 39L'+(width/2-6)+' 31H8Q0 31 0 23V8Q0 0 8 0Z',anchor:new G.Point(width/2,39),labelOrigin:new G.Point(width/2,16),scale:1,fillColor:selected?'#2139b6':'#fff',fillOpacity:1,strokeColor:selected?'#fff':'#6979c4',strokeWeight:1.5},zIndex:99000+n+(selected?10:0),optimized:false});
  pin.addListener('click',choose);return pin
 }),
 marker:p=>layer(()=>new G.Marker({position:latLng(p)}))
@@ -826,14 +827,24 @@ function loadSchools(){
 loadSchools().catch(()=>{}); // Retry on demand after a failed preload.
 
 // One vector layer for all visible zones. Keep all Florida points for validation.
+function nearPreviewRoad(s,c){
+ const point=xy(s);
+ for(let i=1;i<c.length;i++){
+  const a=c[i-1],b=c[i];
+  if(s.lat<Math.min(a[1],b[1])-.008||s.lat>Math.max(a[1],b[1])+.008||s.lon<Math.min(a[0],b[0])-.01||s.lon>Math.max(a[0],b[0])+.01)continue;
+  if(segment(point,a,b)<=750)return true
+ }
+ return false
+}
 function drawFloridaSchools(r){
   schoolLayer.clearLayers();
   if(!r||!$('avoid').checked)return;
   const b=routeBox(r,1.5);
   const features=[];
-  const style={color:'#D93025',weight:2.5,fillColor:'#EA4335',fillOpacity:.13};
+  const style=tracking?{color:'#D93025',weight:2.5,fillColor:'#EA4335',fillOpacity:.13}:{color:'#ef534b',weight:1.25,opacity:.76,fillColor:'#EA4335',fillOpacity:.09};
   for(const s of schools){
     if(s.lon<b.xmin||s.lon>b.xmax||s.lat<b.ymin||s.lat>b.ymax)continue;
+    if(!tracking&&!nearPreviewRoad(s,r.geometry.coordinates))continue;
     if(window.__szMap){
       features.push({type:'Feature',properties:{},geometry:{type:'Polygon',coordinates:[Array.from({length:57},(_,i)=>{const t=i%56*Math.PI/28;return [s.lon+R*Math.cos(t)/(111195*Math.cos(s.lat*Math.PI/180)),s.lat+R*Math.sin(t)/111195]})]}});
     }else{
@@ -1430,7 +1441,7 @@ function paintSelected(ll){
   return
  }
  if(tracking){stroke(ll,'#fff',16);stroke(ll,'#64758c',12)}
- progressLines=[stroke(ll,'#143d88',16,.86),stroke(ll,'#fff',14),stroke(ll,'#1066ff',tracking?12:10)]
+ progressLines=tracking?[stroke(ll,'#143d88',16,.86),stroke(ll,'#fff',14),stroke(ll,'#1066ff',12)]:[stroke(ll,'#192199',10),stroke(ll,'#5065ff',6)]
 }
 // Match controls once per route and tile. Distances follow the driving direction.
 function matchRoadSigns(route,points){
@@ -1515,7 +1526,7 @@ function drawRoute(r,a,b){
       :'Destination'
   ).addTo(markerLayer);
 
-  if(!tracking&&!choices?.manualCamera)map.fitBounds(ll,{padding:window.__szMap?{left:35,right:76,top:96,bottom:Math.min(274,Math.round($('map').clientHeight*.43))}:[40,40]});
+  if(!tracking&&!choices?.manualCamera&&window.__SZ_MAP_MODE!=='google')map.fitBounds(ll,{padding:[40,40]});
   drawFloridaSchools(r);
 }
 let gpsTimer,version=0,tracking=false,navGoal=null,rerouting=false;
@@ -1530,10 +1541,12 @@ function stop(){
  if(AR?.strict&&AR.exitingZone){$('sumSub').textContent='Route starts in a mapped zone. Recalculate from your current position.';AR.preview=true;$('navBtn').textContent='Use GPS'}
  window.webkit?.messageHandlers?.carRoute?.postMessage({end:true});sentRoute=null;
  $('sum').style.display=AR?'block':'none';
+ if(AR){updateDrive(AR);drawFloridaSchools(AR)}
  $('navBtn').disabled=false;map.resize?.()
 }
 function invalidate(){
  resetChoices();
+ document.body.classList.remove('placeView');driveTools.firstElementChild.textContent='Drive';
  document.body.classList.remove('preview');$('clear').hidden=!$('d').value;
 
  version++;if(tracking)stop();waitingStart=false;$('navBtn').disabled=false;
@@ -1575,6 +1588,95 @@ function durationText(seconds){
 }
 const alternateLines=L.layerGroup().addTo(map);
 let choices=null;
+const previewStyle=document.createElement('style');
+previewStyle.textContent=`
+#tripEnds, #driveTools, #placeInfo{display:none}
+body.preview:not(.navMode){--pv:#fff;--pt:#1f262c;--pa:#007987;--pc:#eef4f5;--pm:#55646e}
+[data-theme=dark] body.preview:not(.navMode),body.preview[data-theme=dark]:not(.navMode){--pv:#182535;--pt:#f2f7ff;--pa:#71d6d7;--pc:#27394d;--pm:#bdcbd9}
+body.preview:not(.navMode) .top{display:none!important}
+body.preview:not(.navMode) #tripEnds{position:absolute;display:grid;grid-template-columns:34px minmax(0,1fr) 42px;align-items:center;top:calc(var(--top) + 9px);left:12px;right:12px;margin:auto;max-width:550px;z-index:798;border-radius:19px;padding:3px 6px;background:var(--pv);color:var(--pt);box-shadow:0 4px 13px #0003}
+#tripEnds button,#driveTools button,#placeInfo button{background:transparent;color:inherit;border:0;height:44px;padding:0;display:grid;place-items:center;font:600 16px system-ui}
+#tripEnds .endpoint{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-align:left;font:500 16px system-ui}
+#tripEnds #pvOrigin{color:var(--pa);border-bottom:1px solid #8397a735}
+#tripEnds i{justify-self:center;width:10px;height:10px;background:#2378ff;border-radius:50%;box-shadow:0 0 0 4px #2987ff22;position:relative}
+#tripEnds i:after{content:'';position:absolute;left:4px;top:19px;height:14px;border-left:2px dotted #8595a4}
+#tripEnds svg,#driveTools svg{width:21px;height:21px}
+#tripEnds .destinationPin{justify-self:center;color:#e03f37}
+body.preview:not(.navMode) #zpLayers{top:calc(var(--top) + 117px)!important}
+body.preview:not(.navMode) #zpLayers>button{border-radius:50%}
+body.preview:not(.navMode) .fab{bottom:calc(var(--bottom) + var(--sheetHeight,200px) + 48px)}
+body.preview:not(.navMode) #sum{padding:8px 16px 15px!important;border-radius:26px 26px 16px 16px!important;border:0;left:4px!important;right:4px!important;max-height:47dvh;background:var(--pv)!important;color:var(--pt)!important}
+#sum:before{content:'';display:block;height:4px;width:42px;margin:0 auto 4px;background:#91a0ac77;border-radius:4px}
+body.preview #driveTools{display:flex;align-items:center;gap:5px;margin-bottom:4px}
+#driveTools strong{font:650 23px system-ui;flex:1}
+#driveTools button{border-radius:50%;width:42px;height:42px;background:var(--pc)}
+#sum #routeHint{color:var(--pm);font-size:12px}
+#sum #routes button{border-radius:15px;gap:2px;padding:7px}
+#sum #routes .road{font-size:11px}
+#sum #routes button[aria-pressed=true]{border-color:var(--pa)}
+#sum #routes .routeNumber{width:17px;height:17px;font-size:11px}
+#sum .srow{display:flex;align-items:center;gap:10px;margin-top:9px;padding-top:10px;border-top:1px solid #859bad40}
+#sum .srow>div{flex:1}
+#sum #sumMain{display:block;font:650 17px system-ui;color:var(--pa)}
+#sum #sumSub,#sum #destWarning{font-size:12px;line-height:1.3;margin-top:3px}
+#sum #arrivalLine{font:500 14px/1.4 system-ui;color:var(--pt)}
+#sum #navBtn{background:#007b87;color:white;height:54px;min-height:54px;width:clamp(110px,32vw,155px);font-size:18px}
+#sum #navBtn:before{content:'➤';display:inline-block;transform:rotate(-90deg);margin-right:6px;font-size:15px}
+body.placeView.preview #placeInfo{display:block;padding:4px 0 8px}
+#placeInfo h2{font:600 22px/1.18 system-ui;margin:0 0 5px;overflow-wrap:anywhere}
+#placeInfo p{color:var(--pm);font-size:15px;margin:3px 0 12px}
+#placeInfo button{border-radius:24px;padding:0 20px;background:var(--pc);color:var(--pa)}
+body.placeView #routes,body.placeView #routeHint{display:none}
+@media(max-height:560px){body.preview:not(.navMode) #tripEnds{right:51%;left:7px;grid-template-columns:26px minmax(0,1fr) 38px}body.preview:not(.navMode) #sum{left:51%!important;right:6px!important;max-height:calc(100dvh - var(--top) - var(--bottom) - 52px);padding:6px 9px!important}body.preview:not(.navMode) #zpLayers{right:52%}#sum #navBtn{width:96px;min-width:0}#sum .srow{position:static}}
+`;
+document.head.append(previewStyle);
+const tripEnds=document.createElement('div'),driveTools=document.createElement('div'),placeInfo=document.createElement('section'),arrivalLine=document.createElement('div');
+tripEnds.id='tripEnds';driveTools.id='driveTools';placeInfo.id='placeInfo';arrivalLine.id='arrivalLine';
+const routeIcon=d=>'<svg aria-hidden="true" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" fill="none" stroke-linejoin="round" stroke-linecap="round"><path d="'+d+'"/></svg>';
+tripEnds.innerHTML='<i></i><button id="pvOrigin" class="endpoint" aria-label="Show departure"></button><button id="pvMore" aria-label="Route options">•••</button><span class="destinationPin">'+routeIcon('M12 22S5 14 5 9a7 7 0 1 1 14 0c0 5-7 13-7 13ZM12 7a2 2 0 1 0 .01 0')+'</span><button class="endpoint" id="pvDest"></button><button id="pvEdit" aria-label="Change destination">'+routeIcon('M4 20l4-1L20 7l-4-4L4 15zM13 6l4 4')+'</button>';
+driveTools.innerHTML='<strong>Drive</strong><button id="pvOptions" aria-label="Map and route options">'+routeIcon('M5 4v5m0 4v7M3 9h4M12 4v10m0 4v2m-2-6h4M19 4v3m0 4v9m-2-9h4')+'</button><button id="pvShare" aria-label="Share destination">'+routeIcon('M12 14V2m-4 4 4-4 4 4M7 10H4v11h16V10h-3')+'</button><button id="pvClose" aria-label="Close preview">'+routeIcon('M5 5l14 14M5 19L19 5')+'</button>';
+placeInfo.innerHTML='<h2></h2><p></p><button>Directions</button>';
+document.body.append(tripEnds);$('sum').prepend(driveTools,placeInfo);$('sumMain').after(arrivalLine);
+new ResizeObserver(()=>{if($('sum').offsetHeight)document.documentElement.style.setProperty('--sheetHeight',$('sum').offsetHeight+'px')}).observe($('sum'));
+function updateDrive(r){
+ const label=$('d').value.trim(),parts=label.split(' · ');
+ $('pvOrigin').textContent=$('o').value==='Current location'?'Your location':$('o').value;
+ $('pvDest').textContent=parts[0];
+ placeInfo.firstElementChild.textContent=parts[0];
+ placeInfo.querySelector('p').textContent=parts.slice(1).join(' · ')||[DEST?.label,DEST?.address].find(v=>v&&v!==label)||'';
+ arrivalLine.textContent=(r.preview?'City preview':r.partial?'Alternate stop':'Arrive')+' · '+new Date(Date.now()+r.duration*1000).toLocaleTimeString('en-US',{hour:'numeric',minute:'2-digit'})
+}
+function previewPadding(){
+ const height=$('map').clientHeight;
+ if(innerHeight<=560)return {left:40,right:Math.round(innerWidth*.52),top:Math.min(height*.45,tripEnds.getBoundingClientRect().bottom+32),bottom:32};
+ return {left:52,right:64,top:tripEnds.getBoundingClientRect().bottom+34,bottom:Math.max(60,Math.min(height*.52,height-$('sum').getBoundingClientRect().top+30))}
+}
+function focusPreview(point){
+ if(!AR||tracking)return;
+ if(choices){choices.manualCamera=true;choices.picked=true}
+ map.setView([point.lat,point.lon],16)
+}
+$('pvDest').onclick=()=>{
+ if(!DEST||tracking)return;
+ document.body.classList.add('placeView');driveTools.firstElementChild.textContent='Destination';focusPreview(DEST)
+};
+placeInfo.querySelector('button').onclick=()=>{
+ document.body.classList.remove('placeView');driveTools.firstElementChild.textContent='Drive';
+ if(choices){choices.manualCamera=false;renderChoices()}
+ else if(AR)map.fitBounds(AR.geometry.coordinates.map(([x,y])=>[y,x]),{padding:previewPadding()})
+};
+$('pvOrigin').onclick=()=>{if(AR){const overview=choices?.manualCamera;placeInfo.querySelector('button').click();if(!overview)focusPreview(pos(AR.geometry.coordinates[0]))}};
+$('pvEdit').onclick=()=>{invalidate();$('d').focus();$('d').select()};
+$('pvMore').onclick=$('pvOptions').onclick=()=>{const layers=document.querySelector('#zpLayers>button');if(layers)layers.click();else $('settings').click()};
+$('pvClose').onclick=()=>$('clear').click();
+$('pvShare').onclick=async()=>{
+ if(!DEST||tracking)return;
+ const text=$('d').value.trim(),url='https://www.google.com/maps/search/?api=1&query='+encodeURIComponent(DEST.lat+','+DEST.lon);
+ try{
+  if(navigator.share)await navigator.share({text,url});
+  else{await navigator.clipboard.writeText(text+' '+url);$('routeHint').textContent='Destination copied'}
+ }catch(e){if(e.name!=='AbortError')window.prompt('Copy destination',text+' '+url)}
+};
 function resetChoices(){
  choices?.controller.abort();choices=null;
  alternateLines.clearLayers();$('routes').replaceChildren();$('routeHint').textContent='';
@@ -1628,7 +1730,12 @@ function renderChoices(){
  box.replaceChildren();alternateLines.clearLayers();
  document.body.classList.toggle('hasChoices',list.length>1);
  $('routeHint').textContent=group.busy?'Checking other routes…':list.length===1?'Only one route verified':list.length+' routes · select to preview';
- if(list.length<2)return;
+ if(list.length===1){
+  const r=list[0],q=previewBadges(list)[0];
+  if(L.routeBadge)L.routeBadge([q[1],q[0]],1,'#2139b6',()=>$('pvDest').click(),Math.ceil(r.duration/60),true).addTo(alternateLines);
+  if(!group.manualCamera&&window.__SZ_MAP_MODE==='google')map.fitBounds(r.geometry.coordinates.map(([x,y])=>[y,x]),{padding:previewPadding()});
+  return
+ }
  const roads=list.map(roadNames),badges=previewBadges(list),otherColors=['#7838bb','#b74a00'];
  const bounds=[];
  list.forEach((r,i)=>{
@@ -1656,9 +1763,9 @@ function renderChoices(){
    L.polyline(points,{color:'#fff',weight:10,opacity:.9}).addTo(alternateLines);
    L.polyline(points,{color,weight:6,opacity:1}).addTo(alternateLines)
   }
-  if(L.routeBadge)L.routeBadge([badges[i][1],badges[i][0]],i+1,color,button.onclick).addTo(alternateLines)
+  if(L.routeBadge)L.routeBadge([badges[i][1],badges[i][0]],i+1,color,button.onclick,Math.ceil(r.duration/60),r===AR).addTo(alternateLines)
  });
- if(!group.manualCamera&&window.__SZ_MAP_MODE==='google')map.fitBounds(bounds,{padding:{left:35,right:64,top:106,bottom:Math.min($('sum').offsetHeight+46,Math.round($('map').clientHeight*.48))}});
+ if(!group.manualCamera&&window.__SZ_MAP_MODE==='google')map.fitBounds(bounds,{padding:previewPadding()});
  // Keep shared roads blue.
  paintSelected(AR.geometry.coordinates.map(([x,y])=>[y,x]))
 }
@@ -1749,6 +1856,7 @@ function show(r,a){
  if(r.preview)$('sumSub').textContent='City preview · starts '+Math.round(dist(xy(a),r.geometry.coordinates[0])*3.28084)+' ft from city center. '+$('sumSub').textContent;
  $('navBtn').textContent=r.preview?'Use GPS':'Start';
  $('sum').style.display=tracking?'none':'block';$('prog').style.display='none';
+ if(!tracking)updateDrive(r);
  status(r.preview?'City preview. Use GPS to calculate from your actual position.':r.strict?'School points only · property boundaries unknown. No legal clearance.':'Standard route','warn');places()
 }
 async function build(){
@@ -2322,7 +2430,9 @@ $('navBtn').onclick=async()=>{
   if(AR.strict&&check(AR).length)throw Error('Route check failed.');
   const a=await gpsOnce();
   if(id!==version)return;
+  document.body.classList.remove('placeView');driveTools.firstElementChild.textContent='Drive';
   resetChoices();idleStop();gpsLayer.clearLayers();tracking=true;lastCourse=anchorFix=lastPosition=null;syncRoadSigns();nextAttempt=0;
+  drawFloridaSchools(AR);
  carPosition=null;sentRoute=null;
   journal.begin(a);$('sum').style.display='none';$('prog').style.display='none';
   status('');window.__enterNavVisual();map.resize?.();

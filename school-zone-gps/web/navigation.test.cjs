@@ -86,3 +86,16 @@ console.log('Camera frames',frames);
  })()`);
  verify(assert).then(()=>console.log('School exit, rejoin, retry and cancellation passed')).catch(e=>{console.log(String(e));throw e})
 }
+
+{
+ const nearRoad=new Function(block('const dist=(a,b)=>','const areas=boundary')+'const xy=s=>[s.lon,s.lat];'+block('function nearPreviewRoad(','function drawFloridaSchools(')+'return nearPreviewRoad')();
+ const road=[[-82.4,28],[-82.4,28.1]];
+ assert(nearRoad({lon:-82.395,lat:28.05},road));
+ assert(!nearRoad({lon:-82.38,lat:28.05},road));
+ const layout=new Function('innerWidth','innerHeight','tripEnds','$',block('function previewPadding(','function focusPreview(')+'return previewPadding()');
+ for(const [w,h] of [[402,874],[375,667],[320,568],[874,402],[768,1024]]){
+  const pad=layout(w,h,{getBoundingClientRect:()=>({bottom:164})},()=>({clientHeight:h-34,getBoundingClientRect:()=>({top:h*.55})}));
+  assert(pad.left+pad.right<w-120);assert(pad.top+pad.bottom<h-34-70)
+ }
+ console.log('Route corridor and five preview sizes passed')
+}
