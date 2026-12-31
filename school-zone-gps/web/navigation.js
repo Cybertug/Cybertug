@@ -942,17 +942,30 @@ async function bypass(a,b,blocked,deadline,exitOrigin=null){
  if(!best)throw Error('No connected road detour.');
  return best
 }
-function beforeZone(r,b){
- const c=r.geometry.coordinates;
- for(let i=c.length-1;i>0;i--){
-  const p=c[i],q=c[i-1],n=Math.ceil(dist(p,q)/25);
-  for(let k=0;k<n;k++){
-   const v=[p[0]+(q[0]-p[0])*k/n,p[1]+(q[1]-p[1])*k/n];
-   if(dist(v,xy(b))>3000)return null;
-   if(!near(v,385))return pos(v)
+function alternateDescription(r,end,destination){
+ const street=r.legs.at(-1)?.steps?.slice().reverse().find(step=>step.name?.trim())?.name;
+ const gap=Math.round(dist(xy(end),xy(destination))*3.28084);
+ const reason=near(xy(destination))?'Destination inside a mapped school zone.':'No full route verified with Avoid schools.';
+ return reason+' Pin'+(street?' near '+street:' at '+end.lat.toFixed(5)+', '+end.lon.toFixed(5))+', '+gap+' ft from destination in a straight line. Check parking.'
+}
+// Sample actual approach roads. Never treat a sampled point as a navigable route.
+function approachStops(seeds,a,b){
+ const stops=[];
+ for(const {r} of seeds){
+  const c=r.geometry.coordinates;
+  let walked=0;
+  for(let i=c.length-1;i>0&&walked<3500;i--){
+   const p=c[i],q=c[i-1],length=dist(p,q),n=Math.ceil(length/35);
+   for(let k=0;k<n&&walked+k*length/n<3500;k++){
+    const v=[p[0]+(q[0]-p[0])*k/n,p[1]+(q[1]-p[1])*k/n];
+    const gap=dist(v,xy(b));
+    if(gap<100||gap>3000||dist(v,xy(a))<80||!covered(v)||near(v,390)||stops.some(x=>dist(x,v)<140))continue;
+    stops.push(v)
+   }
+   walked+=length
   }
  }
- return null
+ return stops.sort((x,y)=>dist(x,xy(b))-dist(y,xy(b))).map(pos)
 }
 // Direction-specific waypoints derived from the Florida road graph.
 // © OpenStreetMap contributors, ODbL, Geofabrik extract 2026-12-25.
@@ -1107,7 +1120,9 @@ function remainingHits(r,origin,hits=check(r)){
 async function plan(a,b,strict,alive,pool,repairing=false){
  const exitOrigin=repairing&&strict&&near(xy(a))?xy(a):null;
  const evaluate=r=>remainingHits(r,exitOrigin);
- const deadline=Date.now()+18000;
+ const finishBy=Date.now()+18000;
+ let deadline=finishBy;
+ const canOfferStop=strict&&!repairing;
  const ensure=()=>{
   if(!alive())throw Error('Cancelled');
   if(Date.now()>=deadline)throw Error('Routing timed out. No verified route yet. Tap Directions to retry.')
@@ -1132,30 +1147,29 @@ async function plan(a,b,strict,alive,pool,repairing=false){
  }
  ensure();
  const rows=options.map(r=>({r,h:evaluate(r)})).sort((a,b)=>a.r.duration-b.r.duration);
- const valid=rows.find(({r,h})=>!overshootsWestshore(r.geometry.coordinates,xy(a),xy(b))&&dist(r.geometry.coordinates[0],xy(a))<120&&dist(r.geometry.coordinates.at(-1),xy(b))<120&&(!strict||!h.length));
+ const valid=rows.find(({r,h})=>(!strict||(!retracesRoad(r.geometry.coordinates)&&r.legs?.length&&r.legs.every(l=>l.steps?.length)))&&!overshootsWestshore(r.geometry.coordinates,xy(a),xy(b))&&dist(r.geometry.coordinates[0],xy(a))<120&&dist(r.geometry.coordinates.at(-1),xy(b))<120&&(!strict||!h.length));
  if(valid&&(!strict||!near(xy(b))))pool?.push(...options);
  if(valid&&(!strict||!near(xy(b))))return {...valid.r,partial:false,strict,conflicts:valid.h.length};
  if(!strict)throw Error('No road close enough to the requested points.');
- const seeds=rows.filter(({h})=>h.length).sort((a,b)=>a.h.length-b.h.length||a.r.duration-b.r.duration);
- const best=seeds[0];
- if(!best)throw Error('No verified route connects the requested endpoints.');
- let goal=b,partial=near(xy(b),345);
- if(partial){
-  goal=beforeZone(best.r,b);
-  if(!goal)throw Error('Destination inside a zone. No alternative endpoint found.')
- }
+ const blockedEnd=near(xy(b));
+ const seeds=rows.filter(({r,h})=>h.length||blockedEnd).sort((a,b)=>a.h.length-b.h.length||a.r.duration-b.r.duration);
+ if(!seeds.length)throw Error('No verified route connects the requested endpoints.');
+ const stops=canOfferStop?approachStops(seeds,a,b):[];
+ const reserve=stops.length?2:0;
+ if(reserve)deadline=Math.max(Date.now(),finishBy-5200);
+ const goal=b;
  let count=0,last=0;
  const allZones=new Map();
  for(const seed of seeds)for(const {s} of seed.h)allZones.set(s.id,s);
  let firstAttempt=true;
  async function repair(from,to,seed,hits,depth=0){
-  const blocked=new Map(firstAttempt&&allZones.size<=16?allZones:[]);
+  const blocked=new Map(firstAttempt&&depth===0&&allZones.size<=16?allZones:[]);
   firstAttempt=false;
   let splitNeeded=false;
   for(let pass=0;pass<10;pass++){
    ensure();
    const c=seed.geometry.coordinates;
-   for(const {s} of hits)blocked.set(s.id,s);
+   for(const {s} of hits){blocked.set(s.id,s);allZones.set(s.id,s)}
    if((blocked.size>12||splitNeeded)&&depth<5&&hits.length>1){
     let gap=-1,mid=0;
     for(let j=1;j<hits.length;j++){
@@ -1177,9 +1191,9 @@ async function plan(a,b,strict,alive,pool,repairing=false){
      return {geometry:{type:'LineString',coordinates:one.geometry.coordinates.concat(two.geometry.coordinates)},distance:one.distance+two.distance,duration:one.duration+two.duration,legs:[...one.legs,...two.legs]}
     }
    }
-   if(count>=10||Date.now()>=deadline)throw Error('Detour search limit reached. Navigation has not started. Please retry.');
+   if(count>=10-reserve||Date.now()>=deadline)throw Error('Detour search limit reached. Navigation has not started. Please retry.');
    if(blocked.size>32)break;
-   if(depth===0&&count>=8&&seeds.length>1&&tried.size===1)break;
+   if(depth===0&&count>=8-reserve&&seeds.length>1&&tried.size===1)break;
    progress(Math.min(91,40+4*count),'Checking road detours','Section '+(++count)+' · '+blocked.size+' zones');
    await new Promise(res=>setTimeout(res,Math.max(0,Math.min(deadline-Date.now(),1050+last-Date.now()))));
    ensure();last=Date.now();
@@ -1201,7 +1215,7 @@ async function plan(a,b,strict,alive,pool,repairing=false){
       if(near(via,380)||!covered(via))continue;
       progress(82,'Trying a different road','Checking every segment');
       try{
-       if(count>=10||Date.now()>=deadline)break;
+       if(count>=10-reserve||Date.now()>=deadline)break;
        count++;
        const alt=await route(from,to,[pos(via)],false,deadline);
        received=received||alt.length>0;
@@ -1223,7 +1237,7 @@ async function plan(a,b,strict,alive,pool,repairing=false){
      continue
     }
     if(received)throw Error('Alternate roads failed the school zone or endpoint check. Navigation has not started.');
-    if(count>=10||Date.now()>=deadline)throw Error('Detour search limit reached. Navigation has not started. Please retry.');
+    if(count>=10-reserve||Date.now()>=deadline)throw Error('Detour search limit reached. Navigation has not started. Please retry.');
     throw Error('No usable detour returned by routing services. Navigation has not started. Please retry.')
    }
    ensure();
@@ -1238,6 +1252,7 @@ async function plan(a,b,strict,alive,pool,repairing=false){
  let r,lastError;
  const tried=new Set();
  for(const seed of seeds){
+  if(blockedEnd||Date.now()>=deadline)break;
   ensure();
   const key=seed.h.map(h=>h.s.id).sort().join('|');
   if(tried.has(key))continue;
@@ -1254,13 +1269,39 @@ async function plan(a,b,strict,alive,pool,repairing=false){
    r=candidate;
    break
   }catch(e){
-   ensure();
+   if(!alive())throw Error('Cancelled');
    lastError=e;
-   if(count>=10||Date.now()>=deadline)break
+   if(count>=10-reserve||Date.now()>=deadline)break
   }
  }
- if(!r)throw lastError||Error('No verified detour found.');
- return {...r,partial,strict,conflicts:0}
+ if(r)return {...r,partial:false,strict,conflicts:0};
+ deadline=finishBy;
+ ensure();
+ // A reroute must keep the driver's confirmed target. Only preview can offer a new stop.
+ if(blockedEnd&&!canOfferStop)throw Error('Destination inside a mapped school zone.');
+ const targets=stops.length?[stops[0],stops.find(p=>dist(xy(p),xy(stops[0]))>400)||stops[1]].filter(Boolean):[];
+ for(const stop of targets){
+  if(count>=10||Date.now()>=deadline)break;
+  ensure();
+  progress(92,'Checking a nearby arrival','Verifying the road to the pin');
+  const wait=Math.max(0,last+1050-Date.now());
+  if(Date.now()+wait>=deadline)break;
+  if(wait)await new Promise(resolve=>setTimeout(resolve,wait));
+  ensure();last=Date.now();count++;
+  try{
+   const roads=await preferredRoads([a,stop],true,allZones.size<=32?allZones:null,deadline);
+   ensure();
+   for(const road of roads){
+    const line=road.geometry.coordinates,end=line.at(-1);
+    if(!road.legs?.length||!road.legs.every(l=>l.steps?.length)||!(road.duration>0)||
+       dist(line[0],xy(a))>70||dist(end,xy(stop))>70||dist(end,xy(b))>3000||
+       near(end,345)||retracesRoad(line)||overshootsWestshore(line,xy(a),xy(stop))||check(road).length)continue;
+    return {...road,partial:true,strict:true,conflicts:0}
+   }
+  }catch(e){ensure();lastError=e}
+ }
+ if(canOfferStop)throw Error((blockedEnd?'Destination inside a mapped school zone. ':'')+'Could not verify a route or nearby arrival. Try another location or retry.');
+ throw lastError||Error('No verified detour found.');
 }
 const geo='https://geocode.arcgis.com/arcgis/rest/services/World/GeocodeServer/';
 let selected={o:null,d:null};
@@ -1520,9 +1561,9 @@ function drawRoute(r,a,b){
     radius:8,color:'#fff',weight:3,fillColor:'#0b69ff',fillOpacity:1
   }).addTo(gpsLayer);
 
-  const end=r._safeStop?r._safeStop.point:b;
+  const end=b;
   L.marker([end.lat,end.lon]).bindPopup(
-    r._safeStop
+    r.partial
       ?'<b>Alternate endpoint</b><br>Check parking before stopping.'
       :'Destination'
   ).addTo(markerLayer);
@@ -1821,7 +1862,7 @@ async function offerRoutes(first,a,b,pool){
  const group=choices={items:[first],first,a,origin,target,busy:true,controller:new AbortController()};
  for(const r of pool)if(r.geometry!==first.geometry)includeRoute(group,r);
  show(group.items[0],a);renderChoices();
- if(pool.length||roadPreferences()){group.busy=false;renderChoices();return}
+ if(first.partial||pool.length||roadPreferences()){group.busy=false;renderChoices();return}
  const current=()=>choices===group&&!tracking&&!group.controller.signal.aborted;
  const timer=setTimeout(()=>group.controller.abort(),14500);
  try{
@@ -1850,12 +1891,12 @@ function show(r,a){
  idleStop();document.body.classList.add('preview');$('clear').hidden=false;gpsLayer.clearLayers();
  drawRoute(r,r.preview?pos(r.geometry.coordinates[0]):a,end);AR=r;navGoal=end;syncRoadSigns();
  $('sumMain').textContent=durationText(r.duration)+' · '+(r.distance/1609.344).toFixed(1)+' mi';
- $('sumSub').textContent=r.strict&&conflicts.length?'Exiting the current mapped zone.':r.strict?(r.partial?'Ends '+Math.round(dist(xy(end),xy(DEST))*3.28084)+' ft short. Check parking before stopping.':'No mapped circles crossed. Property lines unknown.'):conflicts.length+' mapped school zones on route';
+ $('sumSub').textContent=r.strict&&conflicts.length?'Exiting the current mapped zone.':r.strict?(r.partial?alternateDescription(r,end,DEST):'No mapped circles crossed. Property lines unknown.'):conflicts.length+' mapped school zones on route';
  const preferred=[$('avoidFreeways').checked?'freeways':'',$('avoidTolls').checked?'tolls':''].filter(Boolean);
  if(preferred.length)$('sumSub').textContent+=' · Prefer to avoid '+preferred.join(' & ');
  $('sumSub').className='small '+(!r.strict||r.partial?'err':'');
  if(r.preview)$('sumSub').textContent='City preview · starts '+Math.round(dist(xy(a),r.geometry.coordinates[0])*3.28084)+' ft from city center. '+$('sumSub').textContent;
- $('navBtn').textContent=r.preview?'Use GPS':'Start';
+ $('navBtn').textContent=r.preview?'Use GPS':r.partial?'Start to pin':'Start';
  $('sum').style.display=tracking?'none':'block';$('prog').style.display='none';
  if(!tracking)updateDrive(r);
  status(r.preview?'City preview. Use GPS to calculate from your actual position.':r.strict?'School points only · property boundaries unknown. No legal clearance.':'Standard route','warn');places()
@@ -2119,7 +2160,7 @@ function installReports(){
  const style=document.createElement('style');
  style.textContent=`
  #zpReport,#incidentNote{display:none}
- body.navMode #zpReport{position:fixed;z-index:809;right:4vw;bottom:calc(var(--bottom) + 148px);display:flex;align-items:center;justify-content:center;gap:6px;border:0;border-radius:32px;padding:0 17px;min-height:52px;background:#15181dfa;box-shadow:0 3px 10px #0003;color:white;font:600 16px system-ui}
+ body.navMode #zpReport{position:fixed;z-index:809;right:4vw;bottom:calc(var(--bottom) + 148px);display:flex;align-items:center;justify-content:center;gap:6px;border:0;border-radius:32px;padding:0;width:56px;height:56px;border-radius:50%;background:#15181dfa;box-shadow:0 3px 10px #0003;color:white;font:600 16px system-ui}
  #zpReport svg{width:28px;height:28px;color:#ffc266}
  body.manualNav #zpReport{right:88px}
  #incidentSheet{box-sizing:border-box;position:fixed;inset:auto 0 0;margin:0 auto;width:min(100%,520px);max-height:85dvh;overflow:auto;border:0;border-radius:28px 28px 0 0;padding:20px 19px max(22px,env(safe-area-inset-bottom));background:#141516;color:white;font:16px system-ui}
@@ -2141,7 +2182,7 @@ function installReports(){
  document.head.append(style);
  const trigger=document.createElement('button'),sheet=document.createElement('dialog'),note=document.createElement('div');
  trigger.id='zpReport';trigger.setAttribute('aria-label','Report a road incident');
- trigger.innerHTML=routeIcon('M12 3L2 21h20zM12 9v5m0 3v.1')+'Report';
+ trigger.innerHTML=routeIcon('M12 3L2 21h20zM12 9v5m0 3v.1');
  note.id='incidentNote';note.setAttribute('role','status');
  sheet.id='incidentSheet';sheet.setAttribute('aria-label','Add a report');
  sheet.innerHTML='<button class="dismiss" aria-label="Close">×</button><h2>Add a report</h2><p>Only tap if it’s safe to do so.</p><section></section><button id="reportConfirm" hidden>Share report</button>';
