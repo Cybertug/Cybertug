@@ -305,7 +305,7 @@ function displayFix(f){
  shownFix=f;
  const {lat,lon,chosen,zoom,tilt}=f;
  const angle=chosen*Math.PI/180,cos=Math.cos(lat*Math.PI/180);
- const ahead=innerHeight*.16*156543.03*cos/2**zoom;
+ const ahead=innerHeight*.33*156543.03*cos/2**zoom;
  const vector=gm.getRenderingType()==='VECTOR';
  const center=vector?{lng:lon+Math.sin(angle)*ahead/(111195*cos),lat:lat+Math.cos(angle)*ahead/111195}:{lng:lon,lat};
  const camera={center};
@@ -321,12 +321,12 @@ window.__updateNavCamera=function(lat,lon,heading,speed=0,fromCompass=false){
  window.__lastNavPos={lat,lon,speed,chosen};
  if(manualView){stopFollow();window.__setNavMarker(lon,lat,chosen);return}
  // Continuous zoom avoids switching presets at a speed threshold.
- const zoom=18.75-Math.min(1.8,Math.max(0,speed)*.061);
+ const zoom=18.92-Math.min(1.55,Math.max(0,speed)*.061);
  const now=performance.now(),gap=now-lastFixTime;
- goalFix={lat,lon,chosen,zoom,tilt:38};
+ goalFix={lat,lon,chosen,zoom,tilt:62};
  if(!shownFix||gap>4500||Math.hypot(shownFix.lat-lat,shownFix.lon-lon)>.002){
   stopFollow();lastFixTime=lastFrame=now;
-  displayFix({lat,lon,chosen,zoom,tilt:38});return
+  displayFix({lat,lon,chosen,zoom,tilt:62});return
  }
  if(gap>=180)pace=.65*pace+.35*Math.min(2400,gap);
  lastFixTime=now;
@@ -915,14 +915,14 @@ const near=(p,limit=310)=>schools.some(s=>Math.abs(p[1]-s.lat)<.01&&dist(p,xy(s)
 function ring(s){
  return Array.from({length:21},(_,i)=>{let t=(i%20)*Math.PI/10;return [s.lon+318*Math.cos(t)/(111195*Math.cos(s.lat*Math.PI/180)),s.lat+318*Math.sin(t)/111195]})
 }
-async function bypass(a,b,blocked,deadline){
+async function bypass(a,b,blocked,deadline,exitOrigin=null){
  const unique=new Map([...blocked.values()].map(s=>[s.lat+','+s.lon,s]));
  const options=await preferredRoads([a,b],true,unique,deadline);
  let best=null,score=Infinity;
  for(const r of options){
   const c=r.geometry.coordinates;
   if(!r.legs.every(l=>l.steps?.length)||dist(c[0],xy(a))>70||dist(c.at(-1),xy(b))>70||overshootsWestshore(c,xy(a),xy(b)))continue;
-  const conflicts=check(r),n=conflicts.length;
+  const conflicts=remainingHits(r,exitOrigin),n=conflicts.length;
   if(!n){if(!retracesRoad(c))return r;continue}
   if(conflicts.every(({s})=>blocked.has(s.id)))continue;
   if(n<score){best=r;score=n}
@@ -1171,7 +1171,7 @@ async function plan(a,b,strict,alive,pool,repairing=false){
    progress(Math.min(91,40+4*count),'Checking road detours','Section '+(++count)+' · '+blocked.size+' zones');
    await new Promise(res=>setTimeout(res,Math.max(0,Math.min(deadline-Date.now(),1050+last-Date.now()))));
    ensure();last=Date.now();
-   try{seed=await bypass(from,to,blocked,deadline)}
+   try{seed=await bypass(from,to,blocked,deadline,from===a?exitOrigin:null)}
    catch(e){
     ensure();
     if(!splitNeeded&&hits.length>1&&depth<5&&pass<9){
@@ -1424,8 +1424,9 @@ function paintSelected(ll){
  routeLayer.clearLayers();progressLines=[];progressRoute=null;
  const stroke=(pts,color,weight,opacity=1)=>L.polyline(pts,{color,weight,opacity,lineCap:'round',lineJoin:'round'}).addTo(routeLayer);
  if(tracking&&window.__SZ_MAP_MODE==='google'){
-  stroke(ll,'#fff',17);stroke(ll,'#1265f5',13);
-  progressLines=[stroke([ll[0]],'#64758c',13)];
+  const width=Math.max(11,Math.min(15,Math.round(innerWidth*.033)));
+  stroke(ll,'#72baff',width+3);stroke(ll,'#087fff',width);
+  progressLines=[stroke([ll[0]],'#5d7088',width)];
   return
  }
  if(tracking){stroke(ll,'#fff',16);stroke(ll,'#64758c',12)}
@@ -1514,7 +1515,7 @@ function drawRoute(r,a,b){
       :'Destination'
   ).addTo(markerLayer);
 
-  if(!choices?.manualCamera)map.fitBounds(ll,{padding:window.__szMap?{left:35,right:76,top:96,bottom:Math.min(274,Math.round($('map').clientHeight*.43))}:[40,40]});
+  if(!tracking&&!choices?.manualCamera)map.fitBounds(ll,{padding:window.__szMap?{left:35,right:76,top:96,bottom:Math.min(274,Math.round($('map').clientHeight*.43))}:[40,40]});
   drawFloridaSchools(r);
 }
 let gpsTimer,version=0,tracking=false,navGoal=null,rerouting=false;
@@ -1981,9 +1982,58 @@ function liveGuide(r){
  window.webkit?.messageHandlers?.routeLive?.postMessage(JSON.stringify(guideData));
  return guideData
 }
+const driveStyle=document.createElement('style');
+driveStyle.textContent=`
+body.navMode{--driveBtn:clamp(48px,14.5vw,60px);--drivePanel:#102237f2;--driveGap:clamp(8px,2.8vw,12px)}
+body.navMode #turnCard,body.navMode #nav{background:var(--drivePanel)!important;color:white!important;border:1px solid #ffffff25!important;backdrop-filter:blur(18px)}
+body.navMode #turnCard{background:linear-gradient(110deg,#003937f7,#112439f2)!important}
+body.navMode #turnCard #turnGlyph{font-size:40px;line-height:1}
+body.navMode #nav #etaBar span{color:#c1cede!important}
+body.navMode #nav #etaBar b{color:white!important}
+body.navMode #nav #exit{background:#d9322e!important;color:white!important}
+body.navMode #zpLayers>button,body.navMode #zpSpeak,body.navMode .fab #loc{border-radius:50%!important;background:var(--drivePanel)!important;color:white!important}
+body.navMode #zpSpeak[aria-pressed=true]{background:#006d63!important}
+body.navMode #shareArrival{display:none}
+@media(min-height:620px) and (orientation:portrait){
+ body.navMode #turnCard,body.navMode #nav{left:2vw!important;right:2vw!important;border-radius:clamp(26px,8vw,36px)!important;box-sizing:border-box}
+ body.navMode #turnCard{grid-template-columns:clamp(48px,14vw,64px) minmax(0,1fr);align-content:center;padding:14px 5vw;min-height:clamp(95px,13dvh,128px);column-gap:12px}
+ body.navMode #turnCard #navTitle{font-size:16px!important}
+ body.navMode #turnCard #navText{font-size:clamp(20px,6.4vw,27px)!important;line-height:1.14;overflow-wrap:anywhere}
+ body.navMode #turnCard #turnGlyph{font-size:clamp(42px,12vw,55px)}
+ body.navMode #zpLayers,body.navMode #zpSpeak{right:4vw;top:calc(var(--top) + var(--turnH,105px) + 19px)!important}
+ body.navMode #zpSpeak{top:calc(var(--top) + var(--turnH,105px) + 19px + var(--driveBtn) + var(--driveGap))!important}
+ body.navMode #zpLayers>button,body.navMode #zpSpeak,body.navMode .fab #loc{width:var(--driveBtn);height:var(--driveBtn)}
+ body.navMode #zpLayers>button svg,body.navMode #zpSpeak svg{width:48%;height:48%}
+ body.navMode #nav{display:grid!important;grid-template-columns:1fr auto;grid-template-rows:auto auto;gap:7px!important;padding:14px 17px 10px!important;min-height:clamp(122px,16dvh,155px)!important}
+ body.navMode #nav #etaBar{grid-column:1/-1;grid-row:1;grid-template-columns:1.45fr 1fr 1fr}
+ body.navMode #nav #etaBar span{gap:2px;font-size:15px}
+ body.navMode #nav #etaBar b,body.navMode #nav #etaBar #etaTime{font-size:clamp(21px,6.35vw,28px)}
+ body.navMode #nav .navBtns{grid-row:2;grid-column:2;flex-direction:row}
+ body.navMode #nav #exit{min-width:clamp(78px,23vw,106px)!important;height:clamp(45px,6dvh,56px)!important;font-size:18px;border-radius:32px}
+ body.navMode #nav #shareArrival{display:block;background:transparent;color:#49baff;min-height:44px;font:600 16px system-ui;border:0;padding:0}
+ body.navMode #nav:has(#retryNav:not([hidden])) #shareArrival{display:none}
+ body.navMode #nav:has(#retryNav:not([hidden])) .navBtns{grid-column:1/-1;justify-content:space-between}
+ body.navMode.manualNav .fab{bottom:calc(var(--bottom) + 205px);right:4vw}
+}
+`;
+document.head.append(driveStyle);
+const shareArrival=document.createElement('button');
+shareArrival.id='shareArrival';shareArrival.textContent='Share ETA';
+$('nav').append(shareArrival);
+shareArrival.onclick=async()=>{
+ const eta=$('etaTime').textContent;
+ if(!tracking||eta==='—')return;
+ const text='Estimated arrival '+eta+' · '+$('etaMin').textContent+' min remaining';
+ try{
+  if(navigator.share)await navigator.share({text});
+  else{await navigator.clipboard.writeText(text);shareArrival.textContent='ETA copied'}
+ }catch(e){if(e.name!=='AbortError')shareArrival.textContent='Unable to share'}
+ setTimeout(()=>shareArrival.textContent='Share ETA',2500)
+};
 function tripNumbers(m,s){
  if(carPosition)Object.assign(carPosition,{meters:m??-1,seconds:s??-1});
  const ok=Number.isFinite(s)&&Number.isFinite(m);
+ shareArrival.disabled=!ok;shareArrival.style.visibility=ok?'visible':'hidden';
  $('etaTime').textContent=ok?new Date(Date.now()+s*1000).toLocaleTimeString('en-US',{hour:'numeric',minute:'2-digit'}):'—';
  $('etaMin').textContent=ok?String(Math.ceil(s/60)):'—';
  $('etaMi').textContent=ok?(m/1609.344).toFixed(m<16093.44?1:0):'—'
@@ -2020,7 +2070,9 @@ function zoneAt(x,accuracy=0){
  if(meters>310+Math.min(100,accuracy))return '';
  return (meters<=R?'Inside school zone':'Near school zone')+' · '+closest.name
 }
+let repairTimer;
 function cancelRepair(){
+ clearTimeout(repairTimer);
  if(rerouting)rerouteToken++;
  rerouting=false
 }
@@ -2029,14 +2081,17 @@ let sentRoute=null,carPosition=null;
 function syncDashboard(){
  const bridge=window.webkit?.messageHandlers?.carRoute;
  if(!bridge||!tracking||!AR||!carPosition)return;
- const payload={...carPosition,text:$('navText').textContent,turn:$('turnGlyph').textContent,alert:$('schoolAlert').textContent};
+ const payload={...carPosition,text:$('navText').dataset.guidance||$('navText').textContent,turn:$('turnGlyph').textContent,alert:$('schoolAlert').textContent};
  if(sentRoute!==AR){payload.path=AR.geometry.coordinates;sentRoute=AR}
  bridge.postMessage(payload)
 }
 window.zpDashboardRefresh=()=>{sentRoute=null;syncDashboard()};
 function navState(title,text,retry=false){
  if(retry||['Off route','Outside coverage','GPS paused','Weak GPS'].includes(title)){quietVoice();tripNumbers();$('turnGlyph').textContent='!'}
- $('navTitle').textContent=title;$('navText').textContent=text;$('retryNav').hidden=!retry
+ const split=title==='Following route'?text.indexOf(' · '):-1;
+ $('navTitle').textContent=split<0?title:text.slice(0,split);
+ $('navText').textContent=split<0?text:text.slice(split+3);$('retryNav').hidden=!retry
+ $('navText').dataset.guidance=text;
  syncDashboard()
 }
 function lostGPS(e,id){
@@ -2148,31 +2203,71 @@ async function position(p){
   navState(AR.strict?(AR.partial?'Alternate endpoint':'Following route') :'Following route',dist(fix.x,xy(navGoal))<30&&progressAt(liveGuide(AR),fix.x,lastMatch)?.m<50?(quietVoice(),tripNumbers(0,0),$('turnGlyph').textContent='⚑','Near endpoint · check where stopping is allowed'):instruction(AR,fix.x));
   return
  }
- if(rerouting||Date.now()<nextAttempt)return;
- const token=++rerouteToken,alive=()=>version===id&&tracking&&rerouteToken===token;
+ return recalculate(id,idx)
+}
+function rejoinPoints(path,index){
+ const points=[];
+ let meters=0;
+ for(let i=index;i<path.length-1;i++){
+  meters+=dist(path[i-1],path[i]);
+  if(meters<(points.length?2300:650)||near(path[i],340))continue;
+  points.push(pos(path[i]));
+  if(points.length===2)break
+ }
+ return points
+}
+async function rejoinRoute(old,a,b,index){
+ const via=rejoinPoints(old.geometry.coordinates,index);
+ if(via.length&&!near(xy(b))){
+  const choices=await route(a,b,via,false,Date.now()+6000);
+  for(const r of choices){
+   const c=r.geometry?.coordinates;
+   if(!c?.length||r.legs?.length!==via.length+1||!r.legs.every(l=>l.steps?.length)||
+      dist(c[0],xy(a))>70||dist(c.at(-1),xy(b))>70||retracesRoad(c)||
+      overshootsWestshore(c,xy(a),xy(b))||remainingHits(r,xy(a)).length)continue;
+   return {...r,strict:true,partial:old.partial,conflicts:0}
+  }
+ }
+ throw Error('No verified connection')
+}
+async function recalculate(id,idx){
+ if(rerouting||Date.now()<nextAttempt||!tracking||version!==id||!AR)return;
+ clearTimeout(repairTimer);
+ const token=++rerouteToken,alive=()=>version===id&&tracking&&rerouteToken===token&&rerouting;
  rerouting=true;
+ const old=AR,a={...activeOrigin},goal=navGoal;
+ function retry(delay){
+  if(!alive())return;
+  cancelRepair();nextAttempt=Date.now()+delay;
+  navState('Off route',old.strict?'No verified detour yet. Retrying…':'Recalculating from your location…',true);
+  repairTimer=setTimeout(()=>{
+   if(version===id&&tracking&&AR===old&&!document.hidden&&recentFix&&Date.now()-recentFix.timestamp<15000)
+    return recalculate(id,carPosition?.idx||idx)
+  },delay+20)
+ }
  navState('Off route','Checking a new route…');
- const deadline=setTimeout(()=>{
-  if(alive()){cancelRepair();nextAttempt=Date.now()+4000;navState('Off route','Original route shown. Retrying automatically…',true)}
- },20500);
+ const deadline=setTimeout(()=>retry(1000),19500);
  try{
-  const old=AR,a={lat,lon},r=await plan(a,navGoal,old.strict,alive,null,true);
+  const full=plan(a,goal,old.strict,alive,null,true);
+  const r=old.strict?await Promise.any([full,rejoinRoute(old,a,goal,idx)]):await full;
   if(!alive())return;
   const now=xy(activeOrigin),path=r.geometry.coordinates;
   let gap=Infinity,leg=1;
   for(let i=1;i<path.length;i++){
    const d=segment(now,path[i-1],path[i]);if(d<gap){gap=d;leg=i}
   }
-  if(gap>Math.min(55,Math.max(30,(lastPosition?.coords.accuracy||0)*1.5)))throw Error('Position changed');
-  if(old.strict&&remainingHits(r,now).length&&remainingHits({...r,geometry:{coordinates:[now,...path.slice(leg)]}},now).length)throw Error('Position changed');
+  const accuracy=lastPosition?.coords.accuracy||0;
+  if(gap>Math.min(55,Math.max(30,accuracy*1.5)))throw Error('Position changed');
+  if(old.strict){
+   const q=[];segment(now,path[leg-1],path[leg],q);
+   if(remainingHits({...r,geometry:{coordinates:[now,q,...path.slice(leg)]}},now).length)throw Error('Position changed')
+  }
   carPosition={...carPosition,idx:leg};nextAttempt=0;
   r.partial=r.partial||old.partial;show(r,a);
+  roadProgress(r,leg,now,gap,accuracy);
   navState('Route updated',instruction(r,now))
  }catch(e){
-  if(alive()){
-   nextAttempt=Date.now()+(e.message==='Position changed'?1000:4000);
-   navState('Off route',AR.strict?'No verified detour yet. Retrying…':'Recalculating from your location…',true)
-  }
+  retry(e.message==='Position changed'?1000:4000)
  }finally{clearTimeout(deadline);if(alive())rerouting=false}
 }
 $('navBtn').onclick=async()=>{

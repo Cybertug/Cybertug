@@ -9,7 +9,7 @@ const gm={getZoom:()=>zoom,getTilt:()=>tilt,getHeading:()=>h,getRenderingType:()
 const G={Marker:class{getIcon(){return this.icon}setIcon(i){this.icon=i}setPosition(p){this.p=p}}};
 eval(block('function arrow(course','  window.__enterNavVisual'));
 const fix=window.__updateNavCamera;
-fix(28,-82,359,15);assert(zoom>17.7&&tilt===38);
+fix(28,-82,359,15);assert(zoom>17.7&&tilt===62);
 let frames=0;now=1000;
 for(const gap of [1000,1400,750,1800,1000]){
  fix(28+now/1e7,-82,1,15);
@@ -50,4 +50,27 @@ console.log('Camera frames',frames);
  assert.equal(fix(0,25,null,null,1,changed).point[1],0);
  assert(fix(0,31,null,null,1,changed).point[1]>0);
  console.log('Stop, drift, restart and new route passed')
+}
+
+{
+ const verify=new Function('assert', 'return (async()=>{'+block('const dist=(a,b)=>','const areas=boundary')+
+ block('function remainingHits(','async function plan(')+block('let repairTimer;', 'new ResizeObserver(')+block('function rejoinPoints(', "$('navBtn').onclick=")+`
+ const xy=p=>[p.lon,p.lat],pos=c=>({lon:c[0],lat:c[1]});
+ const origin=[-82,28],hit=[{s:pos([-82.001,28])}],check=r=>r.hits||[],near=()=>false;
+ const c=[origin,[-81.99,28],[-81.97,28],[-81.96,28]], make=coordinates=>({geometry:{coordinates},legs:[1,2,3].map(()=>({steps:[{}]})),strict:true});
+ assert.equal(remainingHits(make(c),origin,hit).length,0);
+ assert.equal(remainingHits(make([...c,origin]),origin,hit).length,1);
+ assert.equal(remainingHits(make([origin,[-82.001,28],...c]),origin,hit).length,1);
+ let AR=make(c),activeOrigin=pos(origin),navGoal=pos(c.at(-1)),version=1,tracking=true,rerouting=false,nextAttempt=0,rerouteToken=0;
+ let mode=0,updates=0,carPosition={},lastPosition={coords:{accuracy:5}},recentFix={timestamp:Date.now()};
+ const timers=new Set(),setTimeout=f=>{timers.add(f);return f},clearTimeout=f=>timers.delete(f),document={hidden:false};
+ const plan=async()=>{throw Error('no direct route')},route=async()=>[mode?{...make(c),hits:[{s:pos(c[1])}]}:make(c)];
+ const overshootsWestshore=()=>false,retracesRoad=()=>false,roadProgress=()=>{},navState=()=>{},instruction=()=>{},show=r=>{AR=r;updates++};
+ await recalculate(1,1);assert.equal(updates,1);assert(!rerouting);
+ mode=1;await recalculate(1,1);assert.equal(updates,1);assert.equal(timers.size,1);
+ mode=0;nextAttempt=0;await [...timers][0]();assert.equal(updates,2);
+ const pending=recalculate(1,1);cancelRepair();await pending;assert.equal(updates,2);
+ assert.equal(timers.size,0)
+ })()`);
+ verify(assert).then(()=>console.log('School exit, rejoin, retry and cancellation passed')).catch(e=>{console.log(String(e));throw e})
 }
