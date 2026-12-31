@@ -3196,23 +3196,77 @@ function journeyList(rows,query='',scroll=0){
  function mapView(parent,full){
   const G=window.google?.maps,lines=[],bounds=G?.LatLngBounds?new G.LatLngBounds():null;
   const wrap=add(parent,'jtCanvas'),host=add(wrap,'');host.style.cssText='position:absolute;inset:0';
-  const map=G?.Map?new G.Map(host,{center:{lat:28,lng:-82},zoom:12,disableDefaultUI:true,clickableIcons:false,gestureHandling:full?'greedy':'none',colorScheme:dark()?'DARK':'LIGHT',renderingType:'VECTOR',headingInteractionEnabled:true,tiltInteractionEnabled:true}):null;
+  const map=G?.Map?new G.Map(host,{center:{lat:28,lng:-82},zoom:12,disableDefaultUI:true,clickableIcons:false,gestureHandling:'greedy',isFractionalZoomEnabled:true,colorScheme:dark()?'DARK':'LIGHT',renderingType:'VECTOR',headingInteractionEnabled:true,tiltInteractionEnabled:true}):null;
   if(!map)host.textContent='Map unavailable. Check your connection.';
   function fit(){if(!map||bounds.isEmpty())return;
    if(bounds.getNorthEast().equals(bounds.getSouthWest())){map.setCenter(bounds.getCenter());map.setZoom(16)}
    else map.fitBounds(bounds,full?{top:110,bottom:64,left:36,right:36}:36)
   }
-  if(full&&map){
-   const layers=action(wrap,'',()=>{const sat=map.getMapTypeId()!=='hybrid';map.setMapTypeId(sat?'hybrid':'roadmap');layers.setAttribute('aria-pressed',String(sat))},'layers','jtFloat jtLayers');
-   layers.setAttribute('aria-label','Satellite map');
+  if(map){
+   if(full){
+    const layers=action(wrap,'',()=>{const sat=map.getMapTypeId()!=='hybrid';map.setMapTypeId(sat?'hybrid':'roadmap');layers.setAttribute('aria-pressed',String(sat))},'layers','jtFloat jtLayers');
+    layers.setAttribute('aria-label','Satellite map');
+   }
    action(wrap,'',fit,'fit','jtFloat jtFit').setAttribute('aria-label','Fit trips')
   }
-  release=()=>{for(const l of lines)l.setMap(null);if(map)G.event.clearInstanceListeners(map)};
+  const circles=new Map(),key='zp.history.schoolAreas';
+  let enabled=false,sites=null,disposed=false;
+  function clearAreas(){
+   for(const circle of circles.values())circle.setMap(null);
+   circles.clear()
+  }
+  if(map){
+   const toggle=action(wrap,'',changeAreas,null,'jtFloat');
+   toggle.style.cssText='left:50%;transform:translateX(-50%);width:auto;padding:0 13px;border-radius:24px;font-size:14px;font-weight:600;white-space:nowrap;'+(full?'':'top:10px');
+   toggle.setAttribute('aria-label','Show school areas (1,000 ft)');
+   toggle.setAttribute('aria-live','polite');
+   function refresh(){
+    if(disposed||!enabled||!sites)return;
+    const view=map.getBounds();if(!view)return;
+    const ne=view.getNorthEast(),sw=view.getSouthWest();
+    const visible=new Set();
+    for(const s of sites){
+     if(s.lat<sw.lat()-.003||s.lat>ne.lat()+.003||s.lon<sw.lng()-.004||s.lon>ne.lng()+.004)continue;
+     visible.add(s.id)
+    }
+    for(const [id,circle] of circles)if(!visible.has(id)){circle.setMap(null);circles.delete(id)}
+    if(visible.size>800){clearAreas();toggle.textContent='Zoom in for schools';return}
+    toggle.textContent='✓ School areas';
+    for(const s of sites)if(visible.has(s.id)&&!circles.has(s.id)){
+     circles.set(s.id,new G.Circle({map,center:{lat:s.lat,lng:s.lon},radius:R,clickable:false,zIndex:0,
+      strokeColor:'#ef534b',strokeWeight:1.5,strokeOpacity:.9,fillColor:'#EA4335',fillOpacity:.14}))
+    }
+   }
+   function paint(){
+    toggle.setAttribute('aria-pressed',String(enabled));
+    toggle.style.background=enabled?'#ffd438':'var(--paper)';
+    toggle.style.color=enabled?'#202124':'inherit';
+    toggle.textContent=enabled?'Loading schools…':'School areas';
+    if(!enabled){clearAreas();return}
+    if(sites){refresh();return}
+    loadSchools().then(list=>{
+     if(disposed||!enabled)return;
+     sites=list;refresh()
+    },()=>{
+     if(disposed||!enabled)return;
+     enabled=false;paint();toggle.textContent='Retry schools'
+    })
+   }
+   function changeAreas(){
+    enabled=!enabled;
+    try{localStorage.setItem(key,enabled?'1':'0')}catch{}
+    paint()
+   }
+   const preference=()=>{try{return localStorage.getItem(key)}catch{return null}};
+   enabled=(preference()??(schoolOption.checked?'1':'0'))==='1';
+   map.addListener('idle',refresh);paint()
+  }
+  release=()=>{disposed=true;clearAreas();for(const l of lines)l.setMap(null);if(map)G.event.clearInstanceListeners(map)};
   function draw(g,color,solo,click){
    if(!map)return;
    for(const p of g.points)bounds.extend(p);
    for(const path of g.lines)if(path.length>1){
-    const l=new G.Polyline({map,path,strokeColor:color,strokeWeight:5,clickable:!!click});
+    const l=new G.Polyline({map,path,zIndex:2,strokeColor:color,strokeWeight:5,clickable:!!click});
     if(click)l.addListener('click',click);lines.push(l)
    }
    if(solo){
