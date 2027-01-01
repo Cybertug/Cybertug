@@ -214,6 +214,7 @@ final class SpeedGuide: NSObject, @preconcurrency CLLocationManagerDelegate {
         guard running, let fix = locations.last, abs(fix.timestamp.timeIntervalSinceNow) < 6,
               fix.horizontalAccuracy >= 0, fix.horizontalAccuracy <= 50 else { return }
         seen = Date()
+        PilotCarPlay.connected?.nativeLocation(fix)
         var reading = SpeedReading()
         if fix.speed >= 0 { reading.speed = fix.speed < 0.7 ? 0 : Int((fix.speed * 2.236936).rounded()) }
         let course = fix.speed > 3 && fix.courseAccuracy >= 0 ? fix.course : -1
