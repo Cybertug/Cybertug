@@ -15,6 +15,12 @@ final class PilotCarPlay: UIResponder, CPTemplateApplicationSceneDelegate, CPMap
     private var session: CPNavigationSession?
     private var trip: CPTrip?
     private var upcoming: MKPolyline?
+    private var progress: CGFloat = 0
+    private var lastDashboard = Date.distantPast
+    private var lastFix: CLLocation?
+    private var cameraTarget: CLLocation?
+    private var bearing = 0.0
+    private var freshness: Timer?
     private var previous = ""
     private let badge = SpeedBadge()
     private let vehicle = UIImageView(image: UIImage(systemName: "location.north.fill"))
@@ -27,7 +33,7 @@ final class PilotCarPlay: UIResponder, CPTemplateApplicationSceneDelegate, CPMap
         screen.view = map
         map.delegate = self
         map.showsCompass = false
-        map.preferredConfiguration = MKStandardMapConfiguration(elevationStyle: .realistic, emphasisStyle: .muted)
+        map.preferredConfiguration = MKStandardMapConfiguration(elevationStyle: .flat, emphasisStyle: .muted)
         map.addSubview(vehicle)
         vehicle.translatesAutoresizingMaskIntoConstraints = false
         vehicle.tintColor = .systemBlue
@@ -55,6 +61,7 @@ final class PilotCarPlay: UIResponder, CPTemplateApplicationSceneDelegate, CPMap
     }
     func speed(_ reading: SpeedReading?) { badge.show(reading) }
     func templateApplicationScene(_ scene: CPTemplateApplicationScene, didDisconnectInterfaceController interfaceController: CPInterfaceController, from window: CPWindow) {
+        clearTracking()
         session?.cancelTrip()
         session = nil
         map.delegate = nil
@@ -80,14 +87,78 @@ final class PilotCarPlay: UIResponder, CPTemplateApplicationSceneDelegate, CPMap
         let old = session
         session = nil
         old?.finishTrip()
-        trip = nil
+        clearTracking()
+        idle()
+    }
+    private func clearTracking() {
+        freshness?.invalidate()
+        freshness = nil
+        lastDashboard = .distantPast
+        lastFix = nil
+        cameraTarget = nil
+        bearing = 0
+        progress = 0
         previous = ""
         path = []
+        trip = nil
         vehicle.isHidden = true
         map.removeOverlays(map.overlays)
         upcoming = nil
-        idle()
     }
+
+    // SpeedGuide delivers these even when speed and speed limit are unchanged.
+    func nativeLocation(_ fix: CLLocation) {
+        guard session != nil, fix.timestamp > (lastFix?.timestamp ?? .distantPast),
+              CLLocationCoordinate2DIsValid(fix.coordinate), abs(fix.timestamp.timeIntervalSinceNow) < 3 else { return }
+        lastFix = fix
+        guard Date().timeIntervalSince(lastDashboard) > 2.5 else { return }
+        follow(fix.coordinate, course: fix.speed > 2 && fix.courseAccuracy >= 0 ? fix.course : nil)
+    }
+
+    private func follow(_ point: CLLocationCoordinate2D, course: Double?) {
+        let target = CLLocation(latitude: point.latitude, longitude: point.longitude)
+        let distance = cameraTarget?.distance(from: target) ?? .infinity
+        let heading = course.flatMap { (0.0..<360.0).contains($0) ? $0 : nil } ?? bearing
+        let change = abs(heading - bearing)
+        vehicle.isHidden = false
+        guard distance >= 1 || min(change, 360 - change) >= 3 else { return }
+        cameraTarget = target
+        bearing = heading
+        let camera = MKMapCamera(lookingAtCenter: point, fromDistance: 750, pitch: 45, heading: heading)
+        map.setCamera(camera, animated: distance < 150)
+    }
+
+    private func checkFreshness() {
+        guard let session, Date().timeIntervalSince(lastDashboard) > 6 else { return }
+        let lost = Date().timeIntervalSince(lastFix?.timestamp ?? .distantPast) > 6
+        if lost {
+            vehicle.isHidden = true
+            cameraTarget = nil
+        }
+        let message = lost ? "Waiting for GPS" : "Directions paused"
+        guard previous != message else { return }
+        let warning = CPManeuver()
+        warning.instructionVariants = [message]
+        session.upcomingManeuvers = [warning]
+        previous = message
+    }
+
+    // idx identifies the end of the matched segment. Trim the existing
+    // renderer instead of copying the remaining route on every GPS tick.
+    private func trim(_ center: CLLocationCoordinate2D, index: Int) {
+        guard let line = upcoming, index > 0 else { return }
+        let a = MKMapPoint(path[index - 1]), b = MKMapPoint(path[index])
+        let p = MKMapPoint(center)
+        let dx = b.x - a.x, dy = b.y - a.y
+        let lengthSquared = dx * dx + dy * dy
+        let dot = (p.x - a.x) * dx + (p.y - a.y) * dy
+        let fraction = lengthSquared > 0 ? min(1, max(0, dot / lengthSquared)) : 0
+        let start = line.location(atPointIndex: index - 1)
+        let end = line.location(atPointIndex: index)
+        progress = start + CGFloat(fraction) * (end - start)
+        (map.renderer(for: line) as? MKPolylineRenderer)?.strokeStart = progress
+    }
+
     private func coordinate(_ a: [Double]) -> CLLocationCoordinate2D? {
         guard a.count == 2 else { return nil }
         let c = CLLocationCoordinate2D(latitude:a[1],longitude:a[0])
@@ -100,10 +171,14 @@ final class PilotCarPlay: UIResponder, CPTemplateApplicationSceneDelegate, CPMap
             let coords = raw.compactMap { coordinate($0) }
             guard coords.count == raw.count, let last = coords.last else { return }
             path = coords
+            progress = 0
             map.setUserTrackingMode(.none, animated:false)
             map.showsUserLocation = false
             map.removeOverlays(map.overlays)
             map.addOverlay(MKPolyline(coordinates:coords,count:coords.count))
+            let blue = MKPolyline(coordinates: coords, count: coords.count)
+            upcoming = blue
+            map.addOverlay(blue)
             previous = ""
             if session == nil {
                 let choice = CPRouteChoice(summaryVariants:["ZonePilot"],additionalInformationVariants:[],selectionSummaryVariants:["Selected route"])
@@ -112,6 +187,9 @@ final class PilotCarPlay: UIResponder, CPTemplateApplicationSceneDelegate, CPMap
                 let t = CPTrip(origin:MKMapItem.forCurrentLocation(),destination:end,routeChoices:[choice])
                 trip = t
                 session = template.startNavigationSession(for:t)
+                freshness = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
+                    Task { @MainActor in self?.checkFreshness() }
+                }
                 template.leadingNavigationBarButtons = [CPBarButton(title:"End") { [weak self] _ in
                     Self.phone?.evaluateJavaScript("document.getElementById('exit')?.click()", completionHandler:nil)
                     self?.reset()
@@ -119,13 +197,9 @@ final class PilotCarPlay: UIResponder, CPTemplateApplicationSceneDelegate, CPMap
             }
         }
         guard let session, let trip, let index = d["idx"] as? Int, path.indices.contains(index) else { return }
-        if let upcoming { map.removeOverlay(upcoming) }
-        let rest = [center] + Array(path[index...])
-        let blue = MKPolyline(coordinates:rest,count:rest.count)
-        upcoming = blue
-        map.addOverlay(blue)
-        vehicle.isHidden = false
-        map.setCamera(MKMapCamera(lookingAtCenter:center,fromDistance:750,pitch:57,heading:d["course"] as? Double ?? 0),animated:false)
+        lastDashboard = Date()
+        trim(center, index: index)
+        follow(center, course: d["course"] as? Double)
         let alert = d["alert"] as? String ?? ""
         let text = [alert,d["text"] as? String ?? ""].filter{!$0.isEmpty}.joined(separator:" · ")
         if previous != text {
@@ -143,6 +217,7 @@ final class PilotCarPlay: UIResponder, CPTemplateApplicationSceneDelegate, CPMap
     func mapView(_ mapView: MKMapView, rendererFor overlay: MKOverlay) -> MKOverlayRenderer {
         guard let line = overlay as? MKPolyline else { return MKOverlayRenderer(overlay:overlay) }
         let renderer = MKPolylineRenderer(polyline:line)
+        if line === upcoming { renderer.strokeStart = progress }
         renderer.strokeColor = line === upcoming ? .systemBlue : .systemGray
         renderer.lineWidth = line === upcoming ? 8 : 6
         return renderer
