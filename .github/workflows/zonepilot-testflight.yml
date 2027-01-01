@@ -1,3 +1,4 @@
+# TestFlight release for CarPlay tracking fix (PR #3)
 name: ZonePilot GPS TestFlight
 on:
   workflow_dispatch:
